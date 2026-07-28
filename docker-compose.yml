@@ -1,0 +1,29 @@
+version: '3.8'
+
+services:
+  vox-ai-receptionist:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: vox-ai-receptionist
+    ports:
+      - "8000:8000"
+    environment:
+      - DATABASE_URL=sqlite+aiosqlite:///./receptionist.db
+      - REDIS_URL=redis://redis:6379/0
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - TWILIO_ACCOUNT_SID=${TWILIO_ACCOUNT_SID}
+      - TWILIO_AUTH_TOKEN=${TWILIO_AUTH_TOKEN}
+      - TWILIO_PHONE_NUMBER=${TWILIO_PHONE_NUMBER}
+      - PUBLIC_URL=${PUBLIC_URL}
+      - WORKERS=4
+    depends_on:
+      - redis
+    restart: always
+
+  redis:
+    image: redis:7-alpine
+    container_name: vox-redis
+    ports:
+      - "6379:6379"
+    restart: always
