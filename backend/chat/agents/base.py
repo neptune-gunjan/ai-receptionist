@@ -2,119 +2,207 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
+
+from abc import ABC, abstractmethod
 from enum import Enum
 from typing import Any, Optional
+
 
 logger = logging.getLogger(__name__)
 
 
-class AgentStatus(Enum):
-    PENDING      = "pending"
-    RUNNING      = "running"
-    COMPLETED    = "completed"
-    FAILED       = "failed"
-    TIMED_OUT    = "timed_out"
+class AgentStatus(str, Enum):
+
+    PENDING = "pending"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    TIMED_OUT = "timed_out"
     FALLBACK_USED = "fallback_used"
 
-
-class BaseAgent:
+class BaseAgent(ABC):
     """
-    Guardrail wrapper for all agents.
+    Common base class for all AI Receptionist agents.
 
-    Subclasses implement:
-      _execute(*args, **kwargs) -> result
-      _fallback(*args, **kwargs) -> result   (must never raise)
-
-    Call run_with_guardrails() — it always returns, never raises.
-    Check health_report() to see whether execution succeeded or fell back.
+    Features:
+    - Timeout protection
+    - Retry mechanism
+    - Safe fallback
+    - Health monitoring
     """
 
-    name: str = "base"
-    timeout_seconds: float = 10.0
-    max_retries: int = 1            # attempts = max_retries + 1
+    name = "base-agent"
+    timeout_seconds = 10
+    max_retries = 1
 
-    def __init__(self) -> None:
+    def __init__(self):
+
         self._status = AgentStatus.PENDING
-        self._error: Optional[Exception] = None
-        self._attempt = 0
-
-    # ------------------------------------------------------------------
-    # Public API
-    # ------------------------------------------------------------------
+        self._error:Optional[Exception]=None
+        self._attempt=0
+        self.execution_time=0
 
     @property
-    def status(self) -> AgentStatus:
+    def status(self):
+
         return self._status
 
+
     @property
-    def is_healthy(self) -> bool:
+    def is_healthy(self):
+
         return self._status in (
-            AgentStatus.COMPLETED,
             AgentStatus.RUNNING,
-            AgentStatus.FALLBACK_USED,
+            AgentStatus.COMPLETED,
+            AgentStatus.FALLBACK_USED
         )
 
-    async def run_with_guardrails(self, *args: Any, **kwargs: Any) -> Any:
-        """
-        Execute with timeout + retry + fallback protection.
-        Guaranteed to return a value — never raises (except CancelledError).
-        """
-        self._status = AgentStatus.RUNNING
+    async def run_with_guardrails(
+        self,
+        *args,
+        **kwargs
+    ):
 
-        for attempt in range(self.max_retries + 1):
-            self._attempt = attempt + 1
+        self._status=AgentStatus.RUNNING
+        self._attempt=0
+        start=time.time()
+
+        for attempt in range(
+            self.max_retries+1
+        ):
+
+            self._attempt=attempt+1
+
+
             try:
-                result = await asyncio.wait_for(
-                    self._execute(*args, **kwargs),
-                    timeout=self.timeout_seconds,
+
+                result=await asyncio.wait_for(
+
+                    self._execute(
+                        *args,
+                        **kwargs
+                    ),
+
+                    timeout=self.timeout_seconds
+
                 )
-                self._status = AgentStatus.COMPLETED
-                logger.info("[%s] Completed on attempt %d", self.name, self._attempt)
+
+
+                self.execution_time=time.time()-start
+
+
+                self._status=AgentStatus.COMPLETED
+
+
+                logger.info(
+
+                    "[%s] completed in %.2fs",
+
+                    self.name,
+
+                    self.execution_time
+
+                )
+
+
                 return result
 
-            except asyncio.CancelledError:
-                # Must propagate — do not swallow
-                self._status = AgentStatus.FAILED
-                raise
 
-            except asyncio.TimeoutError:
+
+            except asyncio.TimeoutError as e:
+
+
+                self._error=e
+
+
                 logger.warning(
-                    "[%s] Timed out after %.1fs (attempt %d/%d)",
-                    self.name, self.timeout_seconds, self._attempt, self.max_retries + 1,
+
+                    "%s timeout",
+
+                    self.name
+
                 )
-                if attempt == self.max_retries:
-                    self._status = AgentStatus.TIMED_OUT
 
-            except Exception as exc:
-                self._error = exc
-                logger.error(
-                    "[%s] Error on attempt %d: %s",
-                    self.name, self._attempt, exc, exc_info=True,
+
+            except Exception as e:
+
+
+                self._error=e
+
+
+                logger.exception(
+
+                    "%s failed",
+
+                    self.name
+
                 )
-                if attempt == self.max_retries:
-                    self._status = AgentStatus.FAILED
 
-        # All attempts exhausted — run fallback
-        logger.warning("[%s] Falling back after %d attempt(s)", self.name, self._attempt)
-        self._status = AgentStatus.FALLBACK_USED
-        return self._fallback(*args, **kwargs)
 
-    def health_report(self) -> dict:
+            if attempt < self.max_retries:
+
+                await asyncio.sleep(
+                    2 ** attempt
+                )
+
+
+
+        self._status=AgentStatus.FALLBACK_USED
+
+
+        logger.warning(
+
+            "%s using fallback",
+
+            self.name
+
+        )
+
+
+        return self._fallback(
+            *args,
+            **kwargs
+        )
+
+
+    def health_report(self):
+
         return {
-            "agent":    self.name,
-            "status":   self._status.value,
-            "attempts": self._attempt,
-            "error":    str(self._error) if self._error else None,
+
+            "agent":self.name,
+
+            "status":self._status.value,
+
+            "healthy":self.is_healthy,
+
+            "attempts":self._attempt,
+
+            "execution_time":self.execution_time,
+
+            "error":
+            str(self._error)
+            if self._error
+            else None
+
         }
 
-    # ------------------------------------------------------------------
-    # Subclass contracts
-    # ------------------------------------------------------------------
+    @abstractmethod
+    async def _execute(
+        self,
+        *args,
+        **kwargs
+    ):
 
-    async def _execute(self, *args: Any, **kwargs: Any) -> Any:
-        raise NotImplementedError(f"{self.name}._execute() not implemented")
+        pass
 
-    def _fallback(self, *args: Any, **kwargs: Any) -> Any:
-        raise NotImplementedError(
-            f"{self.name}._fallback() not implemented — define a safe default return"
-        )
+
+
+    @abstractmethod
+    def _fallback(
+        self,
+        *args,
+        **kwargs
+    ):
+
+        pass
