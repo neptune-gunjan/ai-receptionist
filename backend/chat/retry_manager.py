@@ -83,24 +83,18 @@ _CLOSE_SIGNALS = {
 # Reconnect greeting pools — Priya's voice, warm and human
 # ---------------------------------------------------------------------------
 
-# Retry 1 — immediate callback: candidate knows what just happened
+# Retry 1 — immediate callback: customer knows what just happened
 _RECONNECT_GREETINGS_1 = [
-    "Hey {name}! Priya here — I think the line dropped on us. You still got a couple of minutes?",
-    "Hi {name}, Priya again — so sorry, looks like we got cut off! Is now still okay to chat?",
-    "Hey {name}! Sorry about that — the call fell away. Priya here, just calling you right back — got a sec?",
-    "Hi {name}, Priya this side — I think we lost the line there! Hope now's still a good time?",
-    "Hey {name}! Priya from HR — ugh, sorry, we got disconnected. Can we pick up from where we left off?",
+    "Hello {name}, this is Priya from the reception desk. It looks like our call got disconnected. Shall we continue?",
+    "Hi {name}, Priya here. Sorry, the line dropped. Can we continue our conversation?",
+    "Hello {name}, we got disconnected a moment ago. Is now still a good time to continue?",
 ]
 
-# Retry 2 — 5 minutes later: candidate may have moved on; be light and un-pressuring
 _RECONNECT_GREETINGS_2 = [
-    "Hey {name}! Priya from the HR team — tried reaching you a bit earlier but we got cut off. Is now a better time?",
-    "Hi {name}, Priya here — sorry for the earlier trouble with the line! Got a quick minute now?",
-    "Hey {name}! Priya from talent acquisition — think we got disconnected earlier. Is this a better moment to chat?",
-    "Hi {name}, Priya again — apologies, there was some trouble with the connection before. Can we chat for a minute?",
-    "Hey {name}! Priya here — tried you a little while back but the call dropped. Hope now works — got a sec?",
+    "Hello {name}, this is Priya from the reception desk. We got disconnected earlier. Is this a good time to continue?",
+    "Hi {name}, I'm calling back regarding our earlier conversation. Are you available now?",
+    "Hello {name}, I wanted to reconnect after our earlier call dropped. May we continue?",
 ]
-
 
 # ---------------------------------------------------------------------------
 # CallRetryManager
@@ -142,12 +136,10 @@ class CallRetryManager:
     async def record_drop(
         cls,
         phone: str,
-        name: str,
-        jd: str,
+        caller_name: str,
         transcript: list[str],
         notes: dict,
-        resume_text: str = "",
-        recruiter_inputs: dict | None = None,
+        business_context: dict,
         voice_id: str = "",
     ) -> int:
         """
@@ -165,10 +157,8 @@ class CallRetryManager:
             "count":            new_count,
             "transcript":       combined,
             "notes":            notes,
-            "jd":               jd,
-            "name":             name,
-            "resume_text":      resume_text or state.get("resume_text", ""),
-            "recruiter_inputs": recruiter_inputs or state.get("recruiter_inputs") or {},
+            "caller_name": caller_name,
+            "business_context": business_context,
             "voice_id":         voice_id or state.get("voice_id", ""),
             "updated_at":       time.time(),
         })
@@ -199,9 +189,9 @@ class CallRetryManager:
     # ------------------------------------------------------------------
 
     @classmethod
-    def reconnect_greeting(cls, name: str, retry_num: int) -> str:
+    def reconnect_greeting(cls, caller_name: str, retry_num: int) -> str:
         pool = _RECONNECT_GREETINGS_2 if retry_num >= 2 else _RECONNECT_GREETINGS_1
-        return random.choice(pool).format(name=name)
+        return random.choice(pool).format(name=caller_name)
 
     # ------------------------------------------------------------------
     # Context continuity — system prompt injection
@@ -234,7 +224,7 @@ class CallRetryManager:
             "then continue naturally from where you left off.\n\n"
             "CONVERSATION FROM PRIOR CALL (do NOT re-ask these):\n"
             f"{turns_text}\n\n"
-            "CANDIDATE INFO ALREADY CAPTURED:\n"
+            "CUSTOMER DETAILS ALREADY CAPTURED:\n"
             f"{notes_text}\n\n"
             "RULE: Skip any question whose answer already appears above. "
             "Pick up the thread from the last topic discussed.\n"
@@ -246,16 +236,15 @@ class CallRetryManager:
     # ------------------------------------------------------------------
 
     @classmethod
+    @classmethod
     def schedule_callback(
         cls,
         *,
         phone: str,
-        name: str,
-        jd: str,
+        caller_name: str,
         transcript: list[str],
         notes: dict,
-        resume_text: str = "",
-        recruiter_inputs: dict | None = None,
+        business_context: dict,
         voice_id: str = "",
         retry_num: int,
         delay_seconds: float,
@@ -274,13 +263,16 @@ class CallRetryManager:
             return
 
         coro = cls._delayed_call(
-            phone=phone, name=name, jd=jd,
-            transcript=transcript, notes=notes,
-            resume_text=resume_text,
-            recruiter_inputs=recruiter_inputs,
+            phone=phone,
+            caller_name=caller_name,
+            transcript=transcript,
+            notes=notes,
             voice_id=voice_id,
-            retry_num=retry_num, delay_seconds=delay_seconds,
-            host_url=host_url, from_number=from_number,
+            retry_num=retry_num,
+            delay_seconds=delay_seconds,
+            host_url=host_url,
+            from_number=from_number,
+            business_context=business_context
         )
 
         task = asyncio.get_running_loop().create_task(coro, name=task_name)
@@ -293,16 +285,15 @@ class CallRetryManager:
         )
 
     @classmethod
+    @classmethod
     async def _delayed_call(
         cls,
         *,
         phone: str,
-        name: str,
-        jd: str,
+        caller_name: str,
         transcript: list[str],
         notes: dict,
-        resume_text: str = "",
-        recruiter_inputs: dict | None = None,
+        business_context: dict,
         voice_id: str = "",
         retry_num: int,
         delay_seconds: float,
@@ -319,10 +310,8 @@ class CallRetryManager:
                 to_number=phone,
                 from_number=from_number,
                 host_url=host_url,
-                jd=jd,
-                name=name,
-                resume_text=resume_text,
-                recruiter_inputs=recruiter_inputs or {},
+                caller_name=caller_name,
+                business_context=business_context,
                 voice_id=voice_id,
                 retry_num=retry_num,
                 prior_transcript=transcript[-_MAX_PRIOR_LINES:],

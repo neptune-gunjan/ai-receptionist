@@ -1,36 +1,200 @@
+from __future__ import annotations
+
 import os
+import logging
+from pathlib import Path
+
 import requests
 
-ASSETS = {
-    "background_noise.wav": "https://www.soundjay.com/nature/rain-01.wav", # Placeholder: rain as background noise if office is not found
-    "keyboard_click.wav": "https://www.soundjay.com/communication/keyboard-typing-chatter-1.wav",
-    "breath.wav": "https://www.soundjay.com/human/man-breathing-1.wav"
+
+logger = logging.getLogger(__name__)
+
+
+# ============================================================
+# Audio Assets Configuration
+# ============================================================
+
+BASE_DIR = Path(__file__).resolve().parent
+
+ASSETS_DIR = BASE_DIR / "assets"
+
+
+AUDIO_ASSETS = {
+
+    # Replace URLs with your own hosted/public audio files
+    "background_noise.wav":
+        "https://example.com/audio/background_noise.wav",
+
+    "keyboard_click.wav":
+        "https://example.com/audio/keyboard_click.wav",
+
+    "breath.wav":
+        "https://example.com/audio/breath.wav",
 }
 
-# Note: The above links might still 404. I'll use some known public ones if possible.
-# For now, I'll provide a script that the user can run or modify.
 
-def download():
-    assets_dir = os.path.join(os.path.dirname(__file__), "assets")
-    os.makedirs(assets_dir, exist_ok=True)
 
-    for filename, url in ASSETS.items():
-        path = os.path.join(assets_dir, filename)
-        if os.path.exists(path):
-            print(f"Skipping {filename}, already exists.")
-            continue
+# ============================================================
+# Downloader
+# ============================================================
 
-        print(f"Downloading {filename}...")
+
+def download_asset(
+    filename: str,
+    url: str,
+    retries: int = 3
+):
+
+    """
+    Download single audio asset.
+    """
+
+    file_path = ASSETS_DIR / filename
+
+
+    if file_path.exists():
+
+        logger.info(
+            "%s already exists",
+            filename
+        )
+
+        return file_path
+
+
+
+    for attempt in range(1, retries + 1):
+
         try:
-            r = requests.get(url, timeout=10)
-            if r.status_code == 200:
-                with open(path, "wb") as f:
-                    f.write(r.content)
-                print(f"Successfully downloaded {filename}")
-            else:
-                print(f"Failed to download {filename}: HTTP {r.status_code}")
-        except Exception as e:
-            print(f"Error downloading {filename}: {e}")
+
+            logger.info(
+                "Downloading %s (attempt %s)",
+                filename,
+                attempt
+            )
+
+
+            response = requests.get(
+                url,
+                timeout=15,
+                stream=True
+            )
+
+
+            response.raise_for_status()
+
+
+
+            with open(
+                file_path,
+                "wb"
+            ) as audio_file:
+
+
+                for chunk in response.iter_content(
+                    chunk_size=8192
+                ):
+
+                    if chunk:
+
+                        audio_file.write(chunk)
+
+
+
+            logger.info(
+                "Downloaded %s",
+                filename
+            )
+
+
+            return file_path
+
+
+
+        except Exception as error:
+
+
+            logger.warning(
+                "Download failed %s: %s",
+                filename,
+                error
+            )
+
+
+
+    logger.error(
+        "Could not download %s",
+        filename
+    )
+
+    return None
+
+
+
+
+
+# ============================================================
+# Download All Assets
+# ============================================================
+
+
+def download_all_assets():
+
+
+    ASSETS_DIR.mkdir(
+        parents=True,
+        exist_ok=True
+    )
+
+
+    downloaded = []
+
+
+    for filename, url in AUDIO_ASSETS.items():
+
+
+        result = download_asset(
+            filename,
+            url
+        )
+
+
+        if result:
+
+            downloaded.append(
+                str(result)
+            )
+
+
+    return downloaded
+
+
+
+
+
+# ============================================================
+# Run
+# ============================================================
+
 
 if __name__ == "__main__":
-    download()
+
+
+    logging.basicConfig(
+        level=logging.INFO
+    )
+
+
+    files = download_all_assets()
+
+
+    print(
+        "\nDownloaded assets:"
+    )
+
+
+    for file in files:
+
+        print(
+            file
+        )               

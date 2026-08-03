@@ -16,15 +16,27 @@ _memory_store: dict[str, tuple[Any, float]] = {}
 
 def get_redis() -> Optional[aioredis.Redis]:
     global _redis, _redis_disabled
+
     if _redis_disabled:
         return None
+
     if _redis is None:
         try:
-            _redis = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
+            _redis = aioredis.from_url(
+                settings.REDIS_URL,
+                decode_responses=True,
+                socket_connect_timeout=5,
+                socket_timeout=5,
+                retry_on_timeout=True,
+            )
         except Exception as exc:
-            logger.warning("[Cache] Redis init error, falling back to memory: %s", exc)
+            logger.warning(
+                "[Cache] Redis init failed. Using memory cache. %s",
+                exc,
+            )
             _redis_disabled = True
             return None
+
     return _redis
 
 
@@ -59,7 +71,8 @@ class _Cache:
         r = get_redis()
         if r is not None:
             try:
-                await r.setex(key, timeout, json.dumps(value, default=str))
+                payload = json.dumps(value, default=str)
+                await r.setex(key, timeout, payload)
                 return
             except Exception as exc:
                 global _redis_disabled
@@ -74,9 +87,14 @@ class _Cache:
         r = get_redis()
         if r is not None:
             try:
+                payload = json.dumps(value, default=str)
+
                 result = await r.set(
-                    key, json.dumps(value, default=str), nx=True, ex=timeout
-                )
+                    key,
+                    payload,
+                    nx=True,
+                    ex=timeout,
+                )   
                 return result is not None
             except Exception as exc:
                 global _redis_disabled
@@ -115,6 +133,21 @@ class _Cache:
             except Exception:
                 pass
         _memory_store.pop(key, None)
+
+    async def close(self) -> None:
+        """
+        Close Redis connection gracefully.
+        """
+
+        r = get_redis()
+
+        if r is None:
+            return
+
+        try:
+            await r.aclose()
+        except Exception:
+            logger.exception("Failed to close Redis connection.")
 
 
 cache = _Cache()

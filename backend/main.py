@@ -200,19 +200,16 @@ def _verify_twilio_signature(url: str, params: dict, signature: str) -> bool:
 # ---------------------------------------------------------------------------
 
 async def _place_call(
-    *,
     to_number: str,
     from_number: str,
     host_url: str,
-    jd: str = "AI Receptionist Call",
-    name: str = "Caller",
-    resume_text: str = "",
+    caller_name: str,
+    business_context: dict,
+    voice_id: str,
     retry_num: int = 0,
-    prior_transcript: list | None = None,
+    prior_transcript: list[str] | None = None,
     prior_notes: dict | None = None,
-    recruiter_inputs: dict | None = None,
-    voice_id: str = "",
-) -> dict:
+)-> dict:
     from chat.agent import DEFAULT_VOICE_ID, VOICE_PROFILES
     voice_id = voice_id if voice_id in VOICE_PROFILES else DEFAULT_VOICE_ID
 
@@ -221,17 +218,15 @@ async def _place_call(
 
     session_data: dict = {
         "call_type": "receptionist",
-        "jd": jd, "name": name, "phone": to_number,
+        "caller_name": caller_name, "phone": to_number,
         "retry_num": retry_num, "voice_id": voice_id,
+        "business_context": business_context
     }
-    if resume_text:
-        session_data["resume_text"] = resume_text
+
     if prior_transcript:
         session_data["prior_transcript"] = prior_transcript
     if prior_notes:
         session_data["prior_notes"] = prior_notes
-    if recruiter_inputs:
-        session_data["recruiter_inputs"] = recruiter_inputs
 
     stream_url = f"wss://{clean_host}/media-stream/{token}"
     twiml = _build_twiml(stream_url)
@@ -259,12 +254,11 @@ async def _place_call(
     session_data["call_sid"] = call.sid
     await cache.set(f"vox:{token}", session_data, timeout=3600)
     await cache.set(f"vox:call:{call.sid}", {
-        "phone": to_number, "name": name, "jd": jd,
-        "resume_text": resume_text, "retry_num": retry_num,
+        "phone": to_number, "caller_name": caller_name,
+         "retry_num": retry_num,
         "host_url": host_url, "from_number": from_number,
         "prior_transcript": prior_transcript or [],
-        "prior_notes": prior_notes or {},
-        "recruiter_inputs": recruiter_inputs or {},
+        "prior_notes": prior_notes or {},"business_context":business_context or {},
         "voice_id": voice_id,
     }, timeout=3600)
 
@@ -273,10 +267,8 @@ async def _place_call(
         async with AsyncSessionLocal() as db:
             db.add(CallSession(
                 call_sid=call.sid,
-                candidate_name=name,
+                caller_name=caller_name,
                 candidate_phone=to_number,
-                job_description=jd,
-                resume_text=resume_text,
                 call_channel="twilio",
                 session_token=token,
                 session_data=db_session_data,
@@ -1320,7 +1312,7 @@ async def _twilio_websocket_handler(websocket: WebSocket, token: str = ""):
     )
     from chat.agents.manager import AgentManager
     from chat.agents.schemas import InterviewContext
-    from chat.gemini_recruiter import GeminiLiveBridge, RECRUITER_PROMPT, SARAH_GREETING_KICKOFF
+    from backend.chat.gemini_bridge import GeminiLiveBridge, RECRUITER_PROMPT, SARAH_GREETING_KICKOFF
     from chat.retry_manager import CallRetryManager, RETRY_1_DELAY, RETRY_2_DELAY
 
     call_type = session.get("call_type", "receptionist")
@@ -1526,7 +1518,7 @@ async def _twilio_websocket_handler(websocket: WebSocket, token: str = ""):
 
     from chat.agents.manager import AgentManager
     from chat.agents.schemas import InterviewContext
-    from chat.gemini_recruiter import (
+    from backend.chat.gemini_bridge import (
         GeminiLiveBridge,
         RECRUITER_PROMPT,
         SARAH_GREETING_KICKOFF,
