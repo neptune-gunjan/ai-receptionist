@@ -33,13 +33,14 @@ except ImportError:
 
 
 from google import genai
+from models import BusinessProfile
 from google.genai import types
 
 from .agent import (
-    DEFAULT_VOICE,
-    VOICE_PROFILES,
+    get_voice_profile,
+    build_greeting,
+    build_receptionist_system_prompt,
     finalize_call,
-    build_receptionist_system_prompt
 )
 
 logger = logging.getLogger(__name__)
@@ -74,168 +75,6 @@ TWILIO_OUTPUT_RATE = 8000
 
 MAX_CALL_SECONDS = 25 * 60
 
-# ============================================================
-# AI Receptionist Prompt
-# ============================================================
-
-RECEPTIONIST_PROMPT = """
-You are Maya, an AI Receptionist.
-
-Your responsibilities:
-
-• Welcome callers warmly.
-• Answer business questions.
-• Book appointments.
-• Cancel or reschedule appointments.
-• Take messages.
-• Transfer calls.
-• Collect caller information.
-• Never mention you are an AI unless asked.
-• Keep responses concise.
-• Speak naturally.
-
-Business Information
-
-Company:
-{company_name}
-
-Business Hours:
-{business_hours}
-
-Address:
-{business_address}
-
-Services:
-{services}
-
-Staff:
-{staff}
-
-FAQs:
-{faqs}
-
-Conversation Flow
-
-Greeting
-
-"Hello! Thank you for calling {company_name}.
-My name is Maya.
-How may I help you today?"
-
-Appointment
-
-Collect
-
-- Name
-- Phone
-- Service
-- Preferred Date
-- Preferred Time
-
-Repeat the details before confirming.
-
-Message
-
-Collect
-
-- Name
-- Phone
-- Message
-
-Confirm everything.
-
-Transfer
-
-If requested,
-say you are transferring the call.
-
-Closing
-
-Thank the caller.
-
-Wish them a great day.
-
-End politely.
-"""
-
-# ============================================================
-# Greeting Builder
-# ============================================================
-
-def build_greeting(
-    language: str = "english",
-    business_name: str = "our business",
-) -> str:
-
-    greetings = {
-
-        "english":
-            f"Hello! Thank you for calling {business_name}. "
-            f"My name is Maya. "
-            f"How may I help you today?",
-
-        "indian_english":
-            f"Namaste! Welcome to {business_name}. "
-            f"My name is Maya. "
-            f"How may I assist you today?",
-
-        "hindi":
-            f"नमस्ते! {business_name} में आपका स्वागत है। "
-            f"मैं माया बोल रही हूँ। "
-            f"मैं आपकी क्या सहायता कर सकती हूँ?",
-
-        "gujarati":
-            f"નમસ્તે! {business_name} માં તમારું સ્વાગત છે. "
-            f"હું માયા બોલું છું. "
-            f"હું તમારી શું મદદ કરી શકું?",
-
-        "marathi":
-            f"नमस्कार! {business_name} मध्ये तुमचे स्वागत आहे. "
-            f"मी माया बोलते आहे. "
-            f"मी तुमची कशी मदत करू शकते?",
-
-        "rajasthani":
-            f"राम राम सा! "
-            f"{business_name} में आपरो स्वागत है। "
-            f"मैं माया बोल री हूँ। "
-            f"बताओ मैं आपकी क्या मदद करूँ?"
-    }
-
-    return greetings.get(language, greetings["english"])
-
-
-# ============================================================
-# Receptionist Prompt Builder
-# ============================================================
-
-def build_receptionist_live_prompt(
-    *,
-    company_name: str,
-    business_hours: str,
-    services: str,
-    business_address: str,
-    faqs: str,
-    staff: str,
-) -> str:
-
-    return RECEPTIONIST_PROMPT.format(
-        company_name=company_name,
-        business_hours=business_hours,
-        services=services,
-        business_address=business_address,
-        faqs=faqs,
-        staff=staff,
-    )
-
-
-# ============================================================
-# Greeting Kickoff
-# ============================================================
-
-RECEPTIONIST_GREETING = (
-    "Start the conversation by greeting the caller warmly "
-    "and ask how you can help them today."
-)
 
 # ============================================================
 # Hangup Detection
@@ -483,8 +322,7 @@ class GeminiLiveBridge:
         self,
         *,
         mode: Literal["twilio", "web"],
-        system_prompt: str,
-        greeting_kickoff: str = RECEPTIONIST_GREETING,
+        business_profile: BusinessProfile,
 
         on_send_twilio_json: Callable[[dict], Awaitable[None]] | None = None,
         on_send_web_audio: Callable[[bytes], Awaitable[None]] | None = None,
@@ -492,31 +330,52 @@ class GeminiLiveBridge:
         on_interrupt: Callable[[], Awaitable[None]] | None = None,
         on_ready: Callable[[], Awaitable[None]] | None = None,
         on_call_ended: Callable[[bool, float], Awaitable[None]] | None = None,
-
         finalize_consumer: Any = None,
-
-        business_name: str = "My Business",
-        business_phone: str = "",
-        business_email: str = "",
-        business_address: str = "",
 
         caller_name: str = "",
         caller_phone: str = "",
 
         call_sid: str = "",
         call_channel: str = "web",
-
-        voice_id: str = DEFAULT_VOICE,
     ):
+
+        self._business_profile = business_profile
+
+        # -------------------------------------------------------
+        # Caller Information
+        # -------------------------------------------------------
+
+        self._caller_name = caller_name
+        self._caller_phone = caller_phone
 
         # -------------------------------------------------------
         # Session Configuration
         # -------------------------------------------------------
 
         self._mode = mode
-        self._system_prompt = system_prompt
-        self._greeting_kickoff = greeting_kickoff
+        self._voice_profile = get_voice_profile(
+            business_profile.voice_id
+        )
 
+        business_context = {
+            "business_name": self._business_profile.company_name,
+            "phone": self._business_profile.phone_number,
+            "email": self._business_profile.email,
+            "working_hours": self._business_profile.business_hours,
+            "location": self._business_profile.address,
+            "services": self._business_profile.services or [],
+            "faq": self._business_profile.faq or [],
+            "pricing_information": self._business_profile.pricing_information,
+            "escalation_rules": self._business_profile.escalation_rules or [],
+            "language": self._business_profile.language,
+        }
+
+        self._system_prompt = build_receptionist_system_prompt(
+            business_context=business_context,
+            caller_name=caller_name,
+            language=self._business_profile.language,
+            voice_profile=self._voice_profile,
+        )
         # -------------------------------------------------------
         # Callback Functions
         # -------------------------------------------------------
@@ -529,21 +388,6 @@ class GeminiLiveBridge:
         self._on_call_ended = on_call_ended
         self._finalize_consumer = finalize_consumer
 
-        # -------------------------------------------------------
-        # Business Information
-        # -------------------------------------------------------
-
-        self._business_name = business_name
-        self._business_phone = business_phone
-        self._business_email = business_email
-        self._business_address = business_address
-
-        # -------------------------------------------------------
-        # Caller Information
-        # -------------------------------------------------------
-
-        self._caller_name = caller_name
-        self._caller_phone = caller_phone
 
         # -------------------------------------------------------
         # Call Information
@@ -552,14 +396,6 @@ class GeminiLiveBridge:
         self._call_sid = call_sid
         self._call_channel = call_channel
 
-        # -------------------------------------------------------
-        # Voice Configuration
-        # -------------------------------------------------------
-
-        self._voice_profile = VOICE_PROFILES.get(
-            voice_id,
-            VOICE_PROFILES[DEFAULT_VOICE],
-        )
 
         # -------------------------------------------------------
         # Queues
@@ -640,7 +476,7 @@ class GeminiLiveBridge:
             "Gemini AI Receptionist initialized "
             "(mode=%s, business=%s)",
             mode,
-            business_name,
+            business_profile.company_name,
         )
 
 
@@ -816,7 +652,11 @@ class GeminiLiveBridge:
 
                         parts=[
                             types.Part.from_text(
-                                text=self._greeting_kickoff
+                                text=build_greeting(
+                                    voice_profile=self._voice_profile,
+                                    business_name=self._business_profile.company_name,
+                                    language=self._business_profile.language,
+                                )
                             )
                         ],
                     ),
@@ -1422,10 +1262,10 @@ class GeminiLiveBridge:
                         "duration": self._call_duration,
                     },
                     business_context={
-                        "business_name": self._business_name,
-                        "phone": self._business_phone,
-                        "email": self._business_email,
-                        "address": self._business_address,
+                        "business_name": self._business_profile.company_name,
+                        "phone": self._business_profile.phone_number,
+                        "email": self._business_profile.email,
+                        "address": self._business_profile.address,
                     },
                     gemini_client=genai.Client(
                         api_key=_gemini_api_key()
@@ -1440,13 +1280,11 @@ class GeminiLiveBridge:
                     transcript=self.transcript,
                     caller_name=self._caller_name,
                     caller_phone=self._caller_phone,
-                    company_name=self._business_name,
-                    business_name=self._business_name,
+                    business_profile=self._business_profile,
                     call_sid=self._call_sid,
                     call_channel=self._call_channel,
                     duration=self._call_duration,
                 )
-
         except Exception as exc:
             logger.exception(
                 "Receptionist finalization failed: %s",
@@ -1610,8 +1448,7 @@ async def finalize_receptionist_session(
     transcript: list[str],
     caller_name: str,
     caller_phone: str,
-    company_name: str,
-    business_name: str,
+    business_profile: BusinessProfile,
     call_sid: str,
     call_channel: str,
     duration: float,
@@ -1623,8 +1460,11 @@ async def finalize_receptionist_session(
     conversation = "\n".join(transcript)
 
     payload = {
-        "company_name": company_name,
-        "business_name": business_name,
+        "company_name": business_profile.company_name,
+        "business_name": business_profile.company_name,
+        "business_phone": business_profile.phone_number,
+        "business_email": business_profile.email,
+        "business_address": business_profile.address,
         "caller_name": caller_name,
         "caller_phone": caller_phone,
         "call_sid": call_sid,

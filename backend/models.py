@@ -103,7 +103,7 @@ class Appointment(Base):
     __tablename__ = "appointment"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    call_session_id = Column(Integer, ForeignKey("chat_callsession.id", ondelete="SET NULL"), nullable=True)
+    call_session_id = Column(Integer, ForeignKey("call_session.id", ondelete="SET NULL"), nullable=True)
     customer_name = Column(String(200), nullable=False)
     customer_phone = Column(String(50),nullable=False,index=True)
     service_type = Column(String(200), default="General Consultation")
@@ -112,14 +112,18 @@ class Appointment(Base):
     status = Column(String(50), default="scheduled")  # scheduled, completed, cancelled
     created_at = Column(DateTime(timezone=True), default=_now)
 
-    call_session = relationship("CallSession", back_populates="appointments", cascade="all, delete-orphan")
+    call_session = relationship(
+        "CallSession",
+        back_populates="appointments",
+    )
+
 
 
 class CallMessage(Base):
     __tablename__ = "call_message"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    call_session_id = Column(Integer, ForeignKey("chat_callsession.id", ondelete="SET NULL"), nullable=True)
+    call_session_id = Column(Integer, ForeignKey("call_session.id", ondelete="SET NULL"), nullable=True)
     caller_name = Column(String(200), nullable=False)
     caller_phone = Column(String(50), default="", index=True)
     recipient = Column(String(200), default="Front Desk")
@@ -128,4 +132,7 @@ class CallMessage(Base):
     status = Column(String(20), default="unread")  # unread, read, archived
     created_at = Column(DateTime(timezone=True), default=_now)
 
-    call_session = relationship("CallSession", back_populates="messages", cascade="all, delete-orphan")
+    call_session = relationship(
+        "CallSession",
+        back_populates="messages",
+    )
