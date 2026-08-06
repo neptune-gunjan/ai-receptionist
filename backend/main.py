@@ -430,12 +430,12 @@ async def _place_call(
     """
 
     from chat.agent import (
-        DEFAULT_VOICE_ID,
+        DEFAULT_VOICE,
         VOICE_PROFILES,
     )
 
     if voice_id not in VOICE_PROFILES:
-        voice_id = DEFAULT_VOICE_ID
+        voice_id = DEFAULT_VOICE
 
     clean_host = _clean_host(host_url)
 
@@ -476,17 +476,20 @@ async def _place_call(
         "Creating Twilio call -> %s",
         to_number,
     )
-
-    call = await loop.run_in_executor(
-        None,
-        lambda: client.calls.create(
-            twiml=twiml,
-            to=to_number,
-            from_=from_number,
-            status_callback=callback_url,
-            status_callback_method="POST",
-        ),
-    )
+    try:
+        call = await loop.run_in_executor(
+            None,
+            lambda: client.calls.create(
+                twiml=twiml,
+                to=to_number,
+                from_=from_number,
+                status_callback=callback_url,
+                status_callback_method="POST",
+            ),
+        )
+    except Exception as exc:
+        logger.exception("Twilio call creation failed: %s", exc)
+        raise
 
     session = {
         "call_type": "receptionist",
@@ -555,6 +558,9 @@ async def _place_call(
 
 @app.get("/health/")
 async def healthcheck():
+    print(settings.TWILIO_PHONE_NUMBER)
+    print(settings.PUBLIC_URL)
+    print(settings.GEMINI_API_KEY[:10])
     return {
     "status": "ok",
     "timestamp": _now().isoformat(),
@@ -590,7 +596,8 @@ async def get_business_profile():
             "phone_number": profile.phone_number,
             "voice_id": profile.voice_id,
             "greeting_message": profile.greeting_message,
-            "services_and_faqs": profile.services_and_faqs,
+            "services": profile.services or [],
+            "faqs":profile.faq or []
         }
 
 
@@ -611,8 +618,8 @@ async def update_business_profile(request: Request):
         phone_number = str(data.get("phone_number") or "").strip()
         voice_id = str(data.get("voice_id") or "priya").strip()
         greeting_message = str(data.get("greeting_message") or "").strip()
-        services = data.get("services")
-        faq = data.get("faqs")
+        services = data.get("services", [])
+        faq = data.get("faq", [])
 
         # if not isinstance(services_and_faqs, dict):
         #     services_and_faqs = {
@@ -655,8 +662,8 @@ async def update_business_profile(request: Request):
                 "phone_number": profile.phone_number,
                 "voice_id": profile.voice_id,
                 "greeting_message": profile.greeting_message,
-                "services": profile.services,
-                "faqs": profile.faq
+                "services": profile.services or [],
+                "faqs": profile.faq or []
             }
         }
 
@@ -942,7 +949,7 @@ async def outgoing_call(request: Request):
         return result
     except Exception as e:
         logger.error("[Call-Error] %s", e)
-        raise HTTPException(status_code=500, detail="Failed to initiate call")
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.post("/api/call-status/")
@@ -995,10 +1002,18 @@ async def call_status_webhook(request: Request):
 @app.get("/api/voices/")
 async def list_voices():
     from chat.agent import VOICE_PROFILES
-    return {"voices": [
-        {"id": v["id"], "display_name": v["display_name"], "accent": v["accent"], "description": v["description"]}
-        for v in VOICE_PROFILES.values()
-    ]}
+
+    return {
+        "voices": [
+            {
+                "id": voice_id,
+                "display_name": voice.get("display_name", voice_id),
+                "accent": voice.get("accent", ""),
+                "description": voice.get("description", ""),
+            }
+            for voice_id, voice in VOICE_PROFILES.items()
+        ]
+    }
 
 
 @app.get("/api/sessions/")
@@ -1314,22 +1329,15 @@ async def _twilio_websocket_handler(
     # Call End Callback
     # --------------------------------------------------
 
-    async def on_call_ended():
-
-        logger.info(
-            "Call ended %s",
-            call_sid
-        )
+    async def on_call_ended(summary=None, transcript=None):
+        logger.info("Call ended %s", call_sid)
 
         if call_sid:
-
             await cache.set(
                 f"vox:ended:{call_sid}",
                 True,
                 timeout=3600,
             )
-
-
 
     # --------------------------------------------------
     # Gemini Bridge
@@ -1366,64 +1374,45 @@ async def _twilio_websocket_handler(
     # --------------------------------------------------
     # Receive Twilio Events
     # --------------------------------------------------
-
     try:
-
         async for message in websocket.iter_text():
 
+            logger.info("Raw WebSocket message: %s", message)
+
             try:
+                event = json.loads(message)
 
-                event = json.loads(
-                    message
-                )
+                event_type = event.get("event")
 
+                logger.info("Received Twilio event: %s", event_type)
 
-                event_type = event.get(
-                    "event"
-                )
+                if event_type == "start":
+                    logger.info("Start event: %s", event)
 
+                elif event_type == "media":
+                    logger.debug("Received media packet")
 
-                logger.debug(
-                    "Twilio event: %s",
-                    event_type
-                )
+                elif event_type == "stop":
+                    logger.info("Stop event received")
 
-
-                bridge.enqueue_twilio_event(
-                    event
-                )
-
+                await bridge.receive_twilio_event(event)
 
             except json.JSONDecodeError:
-
-                logger.warning(
-                    "Invalid JSON from Twilio"
-                )
-
+                logger.warning("Invalid JSON received: %s", message)
 
     except WebSocketDisconnect:
-
-        logger.info(
-            "Twilio websocket disconnected"
-        )
-
+        logger.info("Twilio websocket disconnected")
 
     except Exception as exc:
-
-        logger.exception(
-            "Websocket error: %s",
-            exc
-        )
+        logger.exception("WebSocket error: %s", exc)
 
 
     finally:
-
-
         # Close Gemini bridge
 
         try:
 
-            bridge.close()
+            await bridge.close()
 
         except Exception:
 

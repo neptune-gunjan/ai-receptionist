@@ -35,7 +35,7 @@ except ImportError:
 from google import genai
 from models import BusinessProfile
 from google.genai import types
-
+from config import settings
 from .agent import (
     get_voice_profile,
     build_greeting,
@@ -50,7 +50,7 @@ logger = logging.getLogger(__name__)
 # ============================================================
 
 def _gemini_api_key() -> str:
-    return os.getenv("GEMINI_API_KEY", "").strip().strip('"').strip("'")
+    return  settings.GEMINI_API_KEY
 
 
 GEMINI_LIVE_MODEL = os.getenv(
@@ -654,8 +654,7 @@ class GeminiLiveBridge:
                             types.Part.from_text(
                                 text=build_greeting(
                                     voice_profile=self._voice_profile,
-                                    business_name=self._business_profile.company_name,
-                                    language=self._business_profile.language,
+                                    business_name=self._business_profile.company_name
                                 )
                             )
                         ],
