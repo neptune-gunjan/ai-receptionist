@@ -558,8 +558,8 @@ Then:
 async def finalize_call(
     call_id: str,
     transcript: list[dict],
-    _call_context: dict,
-    _business_context: dict,
+    call_context: dict,
+    business_context: dict,
     gemini_client: genai.Client,
 ):
     """

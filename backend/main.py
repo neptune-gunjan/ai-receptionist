@@ -1016,66 +1016,216 @@ async def list_voices():
     }
 
 
+import json
+from datetime import datetime
+
+from fastapi import HTTPException, Request
+from sqlalchemy import text
+
+
 @app.get("/api/sessions/")
-async def list_sessions(request: Request, limit: int = 50, offset: int = 0):
+async def list_sessions(
+    request: Request,
+    limit: int = 50,
+    offset: int = 0,
+):
     if not _check_api_key(request):
-        raise HTTPException(status_code=401, detail="Unauthorized")
+        raise HTTPException(
+            status_code=401,
+            detail="Unauthorized",
+        )
 
     limit = min(limit, 200)
     offset = max(offset, 0)
 
     try:
-        from sqlalchemy import func
         async with AsyncSessionLocal() as db:
-            total = (await db.execute(select(func.count()).select_from(CallSession))).scalar()
-            res = await db.execute(
-                select(CallSession).order_by(CallSession.created_at.desc()).offset(offset).limit(limit)
+
+            # Total sessions
+            total = (
+                await db.execute(
+                    text(
+                        "SELECT COUNT(*) FROM call_session"
+                    )
+                )
+            ).scalar_one()
+
+            # Fetch sessions
+            result = await db.execute(
+                text(
+                    """
+                    SELECT
+                        id,
+                        call_sid,
+                        caller_name,
+                        caller_phone,
+                        call_channel,
+                        call_type,
+                        summary,
+                        notes,
+                        transcript,
+                        session_data,
+                        call_outcome,
+                        intent_score,
+                        created_at,
+                        ended_at
+                    FROM call_session
+                    ORDER BY created_at DESC
+                    LIMIT :limit
+                    OFFSET :offset
+                    """
+                ),
+                {
+                    "limit": limit,
+                    "offset": offset,
+                },
             )
-            sessions = res.scalars().all()
+
+            rows = result.mappings().all()
+
+        def parse_json(value, default):
+            if value is None:
+                return default
+
+            if isinstance(value, (dict, list)):
+                return value
+
+            if isinstance(value, bytes):
+                value = value.decode()
+
+            if not value:
+                return default
+
+            try:
+                return json.loads(value)
+            except Exception:
+                return default
+
+        def serialize_datetime(value):
+            if value is None:
+                return None
+
+            if isinstance(value, datetime):
+                return value.isoformat()
+
+            return str(value)
+
+        outcome_counts = {}
+        compatibility_counts = {}
+
+        total_score = 0
+        score_count = 0
+
+        total_confidence = 0.0
+        confidence_count = 0
+
+        sessions = []
+
+        for row in rows:
+
+            summary = parse_json(row["summary"], {})
+            notes = parse_json(row["notes"], {})
+            transcript = parse_json(row["transcript"], [])
+            session_data = parse_json(
+                row["session_data"],
+                {},
+            )
+
+            outcome = (
+                row["call_outcome"] or "unknown"
+            )
+
+            outcome_counts[outcome] = (
+                outcome_counts.get(outcome, 0) + 1
+            )
+
+            compatibility = (
+                summary.get("compatibility_level")
+                if isinstance(summary, dict)
+                else None
+            ) or "unknown"
+
+            compatibility_counts[compatibility] = (
+                compatibility_counts.get(
+                    compatibility,
+                    0,
+                )
+                + 1
+            )
+
+            if row["intent_score"] is not None:
+                total_score += row["intent_score"]
+                score_count += 1
+
+            if (
+                isinstance(summary, dict)
+                and summary.get("confidence")
+                is not None
+            ):
+                total_confidence += float(
+                    summary["confidence"]
+                )
+                confidence_count += 1
+
+            sessions.append(
+                {
+                    "id": row["id"],
+                    "call_sid": row["call_sid"],
+                    "caller_name": row["caller_name"],
+                    "caller_phone": row["caller_phone"],
+                    "call_channel": row["call_channel"],
+                    "call_type": row["call_type"],
+                    "summary": summary,
+                    "notes": notes,
+                    "transcript": transcript,
+                    "session_data": session_data,
+                    "call_outcome": outcome,
+                    "intent_score": row["intent_score"],
+                    "created_at": serialize_datetime(
+                        row["created_at"]
+                    ),
+                    "ended_at": serialize_datetime(
+                        row["ended_at"]
+                    ),
+                }
+            )
+
+        return {
+            "status": "success",
+            "total_sessions": total,
+            "limit": limit,
+            "offset": offset,
+            "outcome_counts": outcome_counts,
+            "compatibility_counts": compatibility_counts,
+            "average_score": (
+                round(
+                    total_score / score_count,
+                    1,
+                )
+                if score_count
+                else None
+            ),
+            "average_confidence": (
+                round(
+                    total_confidence
+                    / confidence_count,
+                    2,
+                )
+                if confidence_count
+                else None
+            ),
+            "sessions": sessions,
+        }
+
     except Exception:
-        raise HTTPException(status_code=500, detail="DB unavailable")
-
-    outcome_counts: dict[str, int] = {}
-    compat_counts: dict[str, int] = {}
-    total_score = 0; score_count = 0
-    total_conf = 0.0; conf_count = 0
-    payload = []
-
-    for s in sessions:
-        oc = s.call_outcome or "unknown"
-        outcome_counts[oc] = outcome_counts.get(oc, 0) + 1
-        compat = (
-            (s.summary or {}).get("compatibility_level")
-            if isinstance(s.summary, dict) else None
-        ) or "unknown"
-        compat_counts[compat] = compat_counts.get(compat, 0) + 1
-        if s.intent_score is not None:
-            total_score += s.intent_score; score_count += 1
-            
-        payload.append({
-            "id": s.id,
-            "call_sid": s.call_sid,
-            "caller_name": s.caller_name,
-            "caller_phone": s.caller_phone,
-            "call_channel": s.call_channel,
-            "call_type": s.call_type,
-            "summary": s.summary,
-            "notes": s.notes,
-            "call_outcome": s.call_outcome,
-            "created_at": s.created_at.isoformat() if s.created_at else None,
-            "ended_at": s.ended_at.isoformat() if s.ended_at else None,
-        })
-
-    return {
-        "status": "success", "total_sessions": total,
-        "limit": limit, "offset": offset,
-        "outcome_counts": outcome_counts, "compatibility_counts": compat_counts,
-        "average_score": round(total_score / score_count, 1) if score_count else None,
-        "average_confidence": round(total_conf / conf_count, 2) if conf_count else None,
-        "sessions": payload,
-    }
-
-
+        logger.exception(
+            "Failed to fetch sessions"
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to fetch sessions",
+        )
+    
 @app.get("/api/session/{call_sid}/")
 async def session_status(call_sid: str, request: Request):
     if not _check_api_key(request):
@@ -1330,7 +1480,7 @@ async def _twilio_websocket_handler(
     # --------------------------------------------------
 
     async def on_call_ended(summary=None, transcript=None):
-        logger.info("Call ended %s", call_sid)
+        logger.info("Call ended: %s", call_sid)
 
         if call_sid:
             await cache.set(
@@ -1339,6 +1489,69 @@ async def _twilio_websocket_handler(
                 timeout=3600,
             )
 
+        try:
+            async with AsyncSessionLocal() as db:
+
+                result = await db.execute(
+                    select(CallSession).where(
+                        CallSession.call_sid == call_sid
+                    )
+                )
+
+                session = result.scalars().first()
+
+                if not session:
+                    logger.warning(
+                        "CallSession not found for %s",
+                        call_sid,
+                    )
+                    return
+
+                session.ended_at = _now()
+
+                session.call_outcome = (
+                    summary.get("call_outcome", "COMPLETED")
+                    if isinstance(summary, dict)
+                    else "COMPLETED"
+                )
+
+                import json
+
+                safe_summary = json.loads(
+                    json.dumps(
+                        summary if isinstance(summary, dict) else {},
+                        default=str,
+                    )
+                )
+
+                session.summary = safe_summary
+
+                session.call_summary = (
+                    summary.get("summary", "")
+                    if isinstance(summary, dict)
+                    else ""
+                )
+
+                session.notes = {
+                    "transcript": transcript or []
+                }
+
+                if (
+                    isinstance(summary, dict)
+                    and "score" in summary
+                ):
+                    session.intent_score = summary["score"]
+
+                await db.commit()
+
+                logger.info(
+                    "CallSession updated successfully."
+                )
+
+        except Exception:
+            logger.exception(
+                "Unable to save finalized session"
+            )
     # --------------------------------------------------
     # Gemini Bridge
     # --------------------------------------------------

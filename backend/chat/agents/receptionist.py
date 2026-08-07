@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import re
+from typing import Any
 
 from google import genai
 from google.genai import types
@@ -11,130 +12,51 @@ from google.genai import types
 from .base import BaseAgent
 from .schemas import BusinessContext
 
-
 logger = logging.getLogger(__name__)
-
 
 _GEMINI_MODEL = os.getenv(
     "GEMINI_MODEL",
-    "gemini-2.0-flash"
+    "gemini-2.0-flash",
 )
 
-
-
 _RECEPTIONIST_SYSTEM = """
-You are an AI receptionist setup assistant.
+You are an AI Receptionist Setup Assistant.
 
-Your responsibility is to understand business information
-and prepare knowledge for an AI voice receptionist.
-
-Extract ONLY information provided by the business owner.
+Extract ONLY the information explicitly provided by the business owner.
 
 Return ONLY valid JSON.
 
-Schema:
-
 {
- "business_name":"",
- "business_type":"",
- "business_description":"",
-
- "services":[],
-
- "location":"",
-
- "working_hours":"",
-
- "contact_number":"",
-
- "email":"",
-
- "pricing_information":"",
-
- "appointment_required":false,
-
- "payment_methods":[],
-
- "faq":[
-    {
-      "question":"",
-      "answer":""
-    }
- ],
-
- "call_handling_rules":[
-    ""
- ],
-
- "escalation_rules":[
-    ""
- ]
+    "business_name":"",
+    "business_type":"",
+    "description":"",
+    "phone_number":"",
+    "email":"",
+    "website":"",
+    "address":"",
+    "city":"",
+    "state":"",
+    "services":[],
+    "products":[],
+    "pricing_information":"",
+    "working_hours":"",
+    "holidays":[],
+    "appointment_required":false,
+    "available_slots":[],
+    "faq":[],
+    "call_handling_rules":[],
+    "escalation_rules":[]
 }
-
-
 
 Rules:
 
-1. Never create fake information.
-2. Missing information must be empty.
-3. FAQ answers must be based only on provided data.
-4. Keep answers short and customer friendly.
-5. Call handling rules should describe receptionist behaviour.
-6. Escalation rules should mention when human support is required.
-
-Example:
-
-Customer:
-"I want appointment"
-
-AI should know:
-- Is appointment available?
-- Working hours
-- Booking process
-
+- Never invent information.
+- Missing values must be empty.
+- Return JSON only.
 """
 
 
 class ReceptionistAgent(BaseAgent):
-
-
-    """
-    Phase 1 - AI Receptionist Setup Agent.
-
-
-    Responsibilities:
-
-    - Understand business details
-    - Create business knowledge context
-    - Prepare voice assistant behaviour
-    - Store FAQ and escalation rules
-
-
-    Flow:
-
-
-    Business Owner Input
-            |
-            |
-            v
-
-    ReceptionistAgent
-            |
-            |
-            v
-
-    BusinessContext
-
-            |
-            |
-            v
-
-    Voice AI Assistant
-
-
-
-    """
-
 
     name = "receptionist"
 
@@ -142,263 +64,180 @@ class ReceptionistAgent(BaseAgent):
 
     max_retries = 2
 
-
-
     def __init__(
         self,
-        gemini_client: genai.Client
-    ):
+        gemini_client: genai.Client,
+    ) -> None:
 
         super().__init__()
 
         self.gemini = gemini_client
 
-
-
     async def _execute(
         self,
-        business_info: str
+        business_info: str,
     ) -> BusinessContext:
 
-
-        if not business_info or len(
-            business_info.strip()
-        ) < 10:
-
+        if not business_info.strip():
 
             logger.warning(
-                "[Receptionist] Invalid business information"
+                "Business information is empty."
             )
-
 
             return self._fallback(
-                business_info
+                business_info,
             )
-
-
 
         prompt = f"""
-
 {_RECEPTIONIST_SYSTEM}
 
+Business Details
 
-Business Details:
+{business_info}
 
-{business_info[:5000]}
-
-Generate JSON:
-
+Return valid JSON only.
 """
 
-
-
         response = await self.gemini.aio.models.generate_content(
-
             model=_GEMINI_MODEL,
-
             contents=prompt,
-
             config=types.GenerateContentConfig(
-
                 temperature=0.1,
-
                 max_output_tokens=2500,
-
                 response_mime_type="application/json",
-
-                thinking_config=types.ThinkingConfig(
-                    thinking_budget=0
-                )
-
-            )
+            ),
         )
-
-
 
         data = self._parse_json(
-            response.text
+            response.text,
         )
-
-
 
         context = BusinessContext(
-
             business_name=data.get(
                 "business_name",
-                ""
+                "",
             ),
-
             business_type=data.get(
                 "business_type",
-                ""
+                "",
             ),
-
             description=data.get(
-                "business_description",
-                ""
+                "description",
+                "",
             ),
-
-            services=data.get(
-                "services",
-                []
+            phone_number=data.get(
+                "phone_number",
+                "",
             ),
-
-
-            location=data.get(
-                "location",
-                ""
-            ),
-
-
-            working_hours=data.get(
-                "working_hours",
-                ""
-            ),
-
-
-            contact_number=data.get(
-                "contact_number",
-                ""
-            ),
-
-
             email=data.get(
                 "email",
-                ""
+                "",
             ),
-
-
+            website=data.get(
+                "website",
+                "",
+            ),
+            address=data.get(
+                "address",
+                "",
+            ),
+            city=data.get(
+                "city",
+                "",
+            ),
+            state=data.get(
+                "state",
+                "",
+            ),
+            services=data.get(
+                "services",
+                [],
+            ),
+            products=data.get(
+                "products",
+                [],
+            ),
             pricing_information=data.get(
                 "pricing_information",
-                ""
+                "",
             ),
-
-
+            working_hours=data.get(
+                "working_hours",
+                "",
+            ),
+            holidays=data.get(
+                "holidays",
+                [],
+            ),
             appointment_required=data.get(
                 "appointment_required",
-                False
+                False,
             ),
-
-
-            payment_methods=data.get(
-                "payment_methods",
-                []
+            available_slots=data.get(
+                "available_slots",
+                [],
             ),
-
-
             faq=data.get(
                 "faq",
-                []
+                [],
             ),
-
-
-            call_rules=data.get(
+            call_handling_rules=data.get(
                 "call_handling_rules",
-                []
+                [],
             ),
-
-
             escalation_rules=data.get(
                 "escalation_rules",
-                []
+                [],
             ),
-
-
             raw_business_info=business_info,
-
-
-            receptionist_status="completed"
-
+            receptionist_status="completed",
         )
-
 
         logger.info(
-            "[Receptionist] Loaded business: %s",
-            context.business_name
+            "Business '%s' loaded successfully.",
+            context.business_name,
         )
-
 
         return context
 
-
-
-
     def _fallback(
         self,
-        business_info:str=""
-    ):
-
+        business_info: str = "",
+    ) -> BusinessContext:
 
         return BusinessContext(
-
             raw_business_info=business_info,
-
-            receptionist_status="fallback_used"
-
+            receptionist_status="fallback_used",
         )
-
-
-
 
     @staticmethod
     def _parse_json(
-        text:str
-    )->dict:
-
-
-        """
-        Safe Gemini JSON parser.
-
-        Handles:
-
-        {
-          json
-        }
-
-        ```json
-        {}
-        ```
-        """
-
+        text: str,
+    ) -> dict[str, Any]:
 
         if not text:
-
             return {}
 
-
-
-        text=text.strip()
-
-
-
-        text=re.sub(
+        text = re.sub(
             r"```json|```",
             "",
-            text
-        )
+            text,
+            flags=re.IGNORECASE,
+        ).strip()
 
-
-        start=text.find("{")
-
-        end=text.rfind("}")
-
+        start = text.find("{")
+        end = text.rfind("}")
 
         if start != -1 and end != -1:
-
-            text=text[start:end+1]
-
-
+            text = text[start : end + 1]
 
         try:
-
             return json.loads(text)
 
+        except json.JSONDecodeError:
 
-        except Exception as error:
-
-            logger.error(
-                "JSON parsing failed %s",
-                error
+            logger.exception(
+                "Invalid JSON returned by Gemini."
             )
 
             return {}

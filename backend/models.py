@@ -41,7 +41,7 @@ class CallSession(Base):
 
     # Conversation
     transcript = Column(JSON_TYPE, default=list)
-    summary = Column(Text, default="")
+    summary = Column(JSON_TYPE, default=dict, nullable=True)
     notes = Column(JSON_TYPE, default=dict)
 
     # AI Analysis

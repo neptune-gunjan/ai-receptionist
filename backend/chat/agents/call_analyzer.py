@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import re
+from typing import Any
 
 from google import genai
 from google.genai import types
@@ -21,61 +22,62 @@ MODEL = os.getenv(
 CALL_ANALYSIS_PROMPT = """
 You are an AI receptionist call analyzer.
 
-Analyze the conversation.
-
-Return ONLY valid JSON.
-
-Never wrap JSON in markdown.
-
-Schema:
+Analyze the conversation and return ONLY valid JSON.
 
 {
-  "caller_name":"",
-  "intent":"",
-  "sentiment":"",
-  "customer_details":{
-      "name":"",
-      "phone":"",
-      "email":""
-  },
-  "appointment_requested":false,
-  "transfer_required":false,
-  "summary":"",
-  "action_required":"",
-  "important_points":[]
+  "customer_name": "",
+  "intent": "",
+  "sentiment": "neutral",
+  "summary": "",
+  "key_points": [],
+  "customer_requirements": [],
+  "interested_service": "",
+  "lead_created": false,
+  "sales_stage": "new",
+  "estimated_value": null,
+  "appointment_booked": false,
+  "appointment_details": {},
+  "callback_required": false,
+  "followup_reason": "",
+  "escalated": false,
+  "escalation_reason": ""
 }
 
 Rules:
 
 - Never invent information.
-- Extract only from conversation.
-- Missing values should be empty strings.
+- Use empty values if information is unavailable.
+- Return JSON only.
 """
+
 
 class CallAnalyzerAgent(BaseAgent):
 
-    name = "call-analyzer"
+    name = "call_analyzer"
 
     timeout_seconds = 15
 
     max_retries = 2
 
-    def __init__(self, gemini_client: genai.Client | None = None):
-
+    def __init__(
+        self,
+        gemini_client: genai.Client | None = None,
+    ):
         super().__init__()
 
         self.gemini = gemini_client or genai.Client(
             api_key=os.getenv("GEMINI_API_KEY")
         )
 
-
     async def _execute(
         self,
-        transcript: list,
+        transcript: list[dict[str, Any]],
     ) -> CallReport:
 
         if not transcript:
-            return self._fallback()
+            return self._fallback(
+                transcript=transcript
+            )
 
         logger.info("Analyzing call transcript...")
 
@@ -93,7 +95,7 @@ Conversation
             config=types.GenerateContentConfig(
                 temperature=0,
                 response_mime_type="application/json",
-                max_output_tokens=1200,
+                max_output_tokens=2048,
             ),
         )
 
@@ -102,47 +104,91 @@ Conversation
         logger.info("Call analysis completed.")
 
         return CallReport(
-            caller_name=data.get("caller_name", ""),
-            intent=data.get("intent", "unknown"),
-            sentiment=data.get("sentiment", "neutral"),
-            summary=data.get("summary", ""),
-            action_required=data.get("action_required", ""),
-            appointment_booked=data.get(
-                "appointment_requested",
-                False,
+            customer_name=data.get(
+                "customer_name",
+                "",
             ),
-            transfer_required=data.get(
-                "transfer_required",
-                False,
+            intent=data.get(
+                "intent",
+                "",
             ),
-            important_points=data.get(
-                "important_points",
+            sentiment=data.get(
+                "sentiment",
+                "neutral",
+            ),
+            summary=data.get(
+                "summary",
+                "",
+            ),
+            key_points=data.get(
+                "key_points",
                 [],
             ),
+            customer_requirements=data.get(
+                "customer_requirements",
+                [],
+            ),
+            interested_service=data.get(
+                "interested_service",
+                "",
+            ),
+            lead_created=data.get(
+                "lead_created",
+                False,
+            ),
+            sales_stage=data.get(
+                "sales_stage",
+                "new",
+            ),
+            estimated_value=data.get(
+                "estimated_value",
+            ),
+            appointment_booked=data.get(
+                "appointment_booked",
+                False,
+            ),
+            appointment_details=data.get(
+                "appointment_details",
+                {},
+            ),
+            callback_required=data.get(
+                "callback_required",
+                False,
+            ),
+            followup_reason=data.get(
+                "followup_reason",
+                "",
+            ),
+            escalated=data.get(
+                "escalated",
+                False,
+            ),
+            escalation_reason=data.get(
+                "escalation_reason",
+                "",
+            ),
+            report_status="completed",
         )
 
     def _fallback(
         self,
-        transcript=None,
+        *,
+        transcript: list[dict],
         **kwargs,
     ) -> CallReport:
 
         return CallReport(
-            caller_name="",
             intent="unknown",
-            sentiment="neutral",
             summary="Call analysis failed.",
-            action_required="Manual review required.",
-            appointment_booked=False,
-            transfer_required=False,
-            important_points=[],
-            status="fallback_used",
+            report_status="fallback_used",
         )
 
     @staticmethod
-    def format_transcript(transcript: list) -> str:
+    def format_transcript(
+        transcript: list[dict[str, Any]],
+    ) -> str:
 
-        lines = []
+        lines: list[str] = []
 
         for item in transcript:
 
@@ -153,17 +199,26 @@ Conversation
             role = item.get("role", "")
             content = item.get("content", "")
 
+            if not content:
+                continue
+
             if role == "user":
-                lines.append(f"Customer: {content}")
+                speaker = "Customer"
 
             elif role == "assistant":
-                lines.append(f"Receptionist: {content}")
+                speaker = "Receptionist"
+
+            else:
+                speaker = role.title()
+
+            lines.append(f"{speaker}: {content}")
 
         return "\n".join(lines)
 
-
     @staticmethod
-    def parse_json(text: str) -> dict:
+    def parse_json(
+        text: str,
+    ) -> dict[str, Any]:
 
         if not text:
             return {}
@@ -185,7 +240,7 @@ Conversation
             return json.loads(text)
 
         except json.JSONDecodeError:
-
-            logger.exception("Invalid JSON from Gemini")
-
+            logger.exception(
+                "Invalid JSON returned by Gemini"
+            )
             return {}

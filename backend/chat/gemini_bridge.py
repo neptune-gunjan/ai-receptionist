@@ -140,12 +140,8 @@ def normalize_sentence(text: str) -> str:
 
 class TurnTranscriptAggregator:
     """
-    Collects Gemini transcription fragments and converts them
-    into complete conversational turns.
-
-    Speaker Roles:
-        receptionist -> AI Receptionist
-        caller        -> Customer
+    Aggregates Gemini transcript fragments into complete
+    conversational turns.
     """
 
     def __init__(
@@ -155,7 +151,6 @@ class TurnTranscriptAggregator:
         on_session_line: Callable[[str], None] | None = None,
         flush_delay: float = 1.4,
     ):
-
         self._on_flush = on_flush
         self._on_session_line = on_session_line
         self._flush_delay = flush_delay
@@ -170,12 +165,11 @@ class TurnTranscriptAggregator:
             "caller": None,
         }
 
-    # --------------------------------------------------------
+    # ---------------------------------------------------------
 
     @staticmethod
     def _merge(existing: str, incoming: str) -> str:
-
-        incoming = incoming.strip()
+        incoming = (incoming or "").strip()
 
         if not incoming:
             return existing
@@ -191,10 +185,9 @@ class TurnTranscriptAggregator:
 
         return f"{existing} {incoming}"
 
-    # --------------------------------------------------------
+    # ---------------------------------------------------------
 
     def _cancel_timer(self, role: str):
-
         task = self._tasks.get(role)
 
         if task and not task.done():
@@ -202,24 +195,23 @@ class TurnTranscriptAggregator:
 
         self._tasks[role] = None
 
-    # --------------------------------------------------------
+    # ---------------------------------------------------------
 
     def _start_timer(self, role: str):
-
         self._cancel_timer(role)
 
-        async def wait_then_flush():
-
+        async def delayed_flush():
             try:
                 await asyncio.sleep(self._flush_delay)
                 await self.flush(role)
-
             except asyncio.CancelledError:
                 pass
 
-        self._tasks[role] = asyncio.create_task(wait_then_flush())
+        self._tasks[role] = asyncio.create_task(
+            delayed_flush()
+        )
 
-    # --------------------------------------------------------
+    # ---------------------------------------------------------
 
     async def push(
         self,
@@ -227,11 +219,26 @@ class TurnTranscriptAggregator:
         text: str | None,
         finished: bool = False,
     ):
-
+        logger.info(
+            "[Aggregator] PUSH role=%s finished=%s text=%r",
+            role,
+            finished,
+            text,
+        )
         if not text:
             return
 
         text = text.strip()
+
+        if not text:
+            return
+
+        logger.info(
+            "[Aggregator] push role=%s finished=%s text=%s",
+            role,
+            finished,
+            text,
+        )
 
         other = (
             "caller"
@@ -250,14 +257,12 @@ class TurnTranscriptAggregator:
         if finished:
             self._cancel_timer(role)
             await self.flush(role)
-
         else:
             self._start_timer(role)
 
-    # --------------------------------------------------------
+    # ---------------------------------------------------------
 
     async def flush(self, role: str):
-
         self._cancel_timer(role)
 
         sentence = normalize_sentence(
@@ -275,35 +280,49 @@ class TurnTranscriptAggregator:
             else "Caller"
         )
 
-        if self._on_session_line:
-            self._on_session_line(
-                f"{speaker}: {sentence}"
-            )
+        line = f"{speaker}: {sentence}"
 
-        await self._on_flush(
-            role,
-            sentence,
+        logger.info(
+            "[Aggregator] flush -> %s",
+            line,
         )
 
-    # --------------------------------------------------------
+        if self._on_session_line:
+            try:
+                self._on_session_line(line)
+            except Exception:
+                logger.exception(
+                    "on_session_line failed"
+                )
+
+        try:
+            await self._on_flush(
+                role,
+                sentence,
+            )
+        except Exception:
+            logger.exception(
+                "on_flush failed"
+            )
+
+    # ---------------------------------------------------------
 
     async def flush_all(self):
-
+        logger.info("[Aggregator] flush_all")
         await self.flush("receptionist")
         await self.flush("caller")
 
-    # --------------------------------------------------------
+    # ---------------------------------------------------------
 
     async def on_turn_complete(self):
-
+        logger.info("[Aggregator] turn complete")
         await self.flush_all()
 
-    # --------------------------------------------------------
+    # ---------------------------------------------------------
 
     async def on_interrupted(self):
-
+        logger.info("[Aggregator] interrupted")
         await self.flush("receptionist")
-
 class GeminiLiveBridge:
     """
     Gemini Live API bridge for an AI Receptionist.
@@ -453,7 +472,17 @@ class GeminiLiveBridge:
 
             self._transcript_aggregator = TurnTranscriptAggregator(
                 on_flush=self._emit_transcript_turn,
-                on_session_line=self.transcript.append,
+                on_session_line=self._append_transcript,
+            )
+
+            logger.info(
+            "Transcript aggregator created: %s",
+            self._transcript_aggregator is not None,
+            )
+
+            logger.info(
+                "on_transcript callback: %s",
+                self._on_transcript,
             )
 
         # -------------------------------------------------------
@@ -922,6 +951,10 @@ class GeminiLiveBridge:
                     while not self._closed.is_set():
 
                         async for response in gemini_session.receive():
+                            logger.info("================================================")
+                            logger.info("Gemini Response")
+                            logger.info("%s", response)
+                            logger.info("================================================")
 
                             if self._closed.is_set():
                                 break
@@ -1005,13 +1038,20 @@ class GeminiLiveBridge:
                                 continue
 
                             server = response.server_content
+                            logger.info(
+                                "server_content=%s",
+                                server,
+                            )
 
                             aggregator = self._transcript_aggregator
 
                                                         #
                             # AI Transcription
                             #
-
+                            logger.info(
+                                "Output transcription=%s",
+                                server.output_transcription,
+                            )
                             if server.output_transcription:
 
                                 transcription = server.output_transcription
@@ -1033,6 +1073,17 @@ class GeminiLiveBridge:
                                     )
 
                                 elif transcription.text:
+                                    logger.info(
+                                        "SAVING ASSISTANT TRANSCRIPT: %s",
+                                        transcription.text
+                                    )
+
+                                    self.transcript.append(
+                                        {
+                                            "role": "assistant",
+                                            "content": transcription.text,
+                                        }
+                                    )
 
                                     if self._on_transcript:
 
@@ -1044,7 +1095,10 @@ class GeminiLiveBridge:
                             #
                             # Caller Transcription
                             #
-
+                            logger.info(
+                                "Input transcription=%s",
+                                server.input_transcription,
+                            )
                             if server.input_transcription:
 
                                 transcription = (
@@ -1062,6 +1116,13 @@ class GeminiLiveBridge:
 
                                 if aggregator:
 
+                                    logger.info(
+                                        "PUSH role=%s text=%s finished=%s",
+                                        transcription.role,
+                                        transcription.text,
+                                        transcription.finished,
+                                    )
+
                                     await aggregator.push(
                                         "caller",
                                         transcription.text,
@@ -1069,6 +1130,17 @@ class GeminiLiveBridge:
                                     )
 
                                 elif transcription.text:
+                                    logger.info(
+                                        "SAVING CALLER TRANSCRIPT: %s",
+                                        transcription.text
+                                    )
+
+                                    self.transcript.append(
+                                        {
+                                            "role": "caller",
+                                            "content": transcription.text,
+                                        }
+                                    )
 
                                     if self._on_transcript:
 
@@ -1194,8 +1266,18 @@ class GeminiLiveBridge:
         self._finalized = True
 
         logger.info("[Receptionist] Finalizing call...")
+        if self._transcript_aggregator:
+            await self._transcript_aggregator.flush_all()
 
+            logger.info(
+                "Transcript after flush: %s",
+                self.transcript,
+            )
+        
+
+        # ---------------------------------------------------
         # Cancel background tasks
+        # ---------------------------------------------------
         for task in (
             self._goodbye_task,
             self._close_task,
@@ -1204,14 +1286,21 @@ class GeminiLiveBridge:
             if task and not task.done():
                 task.cancel()
 
+        # ---------------------------------------------------
         # Flush transcript
+        # ---------------------------------------------------
         if self._transcript_aggregator:
             try:
                 await self._transcript_aggregator.flush_all()
             except Exception:
                 logger.exception("Failed to flush transcript")
 
+        logger.info("Transcript count: %d", len(self.transcript))
+        logger.info("Transcript: %s", self.transcript)
+
+        # ---------------------------------------------------
         # Calculate duration
+        # ---------------------------------------------------
         if self._stream_start_time:
             self._call_duration = (
                 time.time() - self._stream_start_time
@@ -1224,37 +1313,23 @@ class GeminiLiveBridge:
             self._call_duration,
         )
 
-        # Notify callback
-        if self._on_call_ended:
-            try:
-                await self._on_call_ended(
-                    False,
-                    self._call_duration,
-                )
-            except Exception:
-                logger.exception(
-                    "on_call_ended callback failed"
-                )
+        report = {}
 
-        # Clear buffers
-        self._audio_buffer = b""
-
-        # Save transcript
+        # ---------------------------------------------------
+        # Generate AI report
+        # ---------------------------------------------------
         try:
+            logger.info("Reached AI report generation")
             if self.transcript:
-
+                logger.info("========== FINALIZE START ==========")
                 report = await finalize_call(
                     call_id=self._call_sid,
                     transcript=[
                         {
-                            "role": (
-                                "assistant"
-                                if line.startswith("Receptionist:")
-                                else "user"
-                            ),
-                            "content": line.split(":", 1)[1].strip(),
+                            "role": item["role"],
+                            "content": item["content"],
                         }
-                        for line in self.transcript
+                        for item in self.transcript
                     ],
                     call_context={
                         "channel": self._call_channel,
@@ -1270,8 +1345,32 @@ class GeminiLiveBridge:
                         api_key=_gemini_api_key()
                     ),
                 )
+                logger.info("========== FINALIZE END ==========")
 
                 logger.info("Call Report: %s", report)
+
+        except Exception:
+            logger.exception("Failed to generate AI report")
+
+        # ---------------------------------------------------
+        # Notify backend callback
+        # ---------------------------------------------------
+        try:    
+            if self._on_call_ended:
+
+                await self._on_call_ended(
+                    summary=report,
+                    transcript=self.transcript,
+                )
+        except Exception:
+            logger.exception(
+                "on_call_ended callback failed"
+            )
+
+        # ---------------------------------------------------
+        # Finalize receptionist session
+        # ---------------------------------------------------
+        try:
 
             if self._finalize_consumer:
                 await finalize_receptionist_session(
@@ -1284,35 +1383,34 @@ class GeminiLiveBridge:
                     call_channel=self._call_channel,
                     duration=self._call_duration,
                 )
-        except Exception as exc:
+
+        except Exception:
             logger.exception(
-                "Receptionist finalization failed: %s",
-                exc,
+                "Receptionist finalization failed"
             )
+
+        # ---------------------------------------------------
+        # Cleanup
+        # ---------------------------------------------------
+        self._audio_buffer = b""
 
         logger.info(
             "[Receptionist] Call finalized successfully."
         )
 
-    async def _emit_transcript_turn(
-        self,
-        role: str,
-        text: str,
-    ) -> None:
-        """
-        Forward a completed transcript turn to the application.
-        """
-
-        if not text:
-            return
+    async def _emit_transcript_turn(self, role, text):
+        logger.info(
+            "_emit_transcript_turn role=%s text=%s",
+            role,
+            text,
+        )
 
         if self._on_transcript:
-            try:
-                await self._on_transcript(role, text)
-            except Exception:
-                logger.exception(
-                    "Failed to emit transcript."
-                )
+            await self._on_transcript(role, text)
+
+    def _append_transcript(self, line: str):
+        logger.info("Appending transcript: %s", line)
+        self.transcript.append(line)
 
     def _check_input_security(
         self,
@@ -1456,7 +1554,17 @@ async def finalize_receptionist_session(
     Finalize an AI Receptionist call.
     """
 
-    conversation = "\n".join(transcript)
+    conversation = "\n".join(
+        [
+            f"{item['role']}: {item['content']}"
+            for item in transcript
+        ]
+    )
+
+    logger.info(
+        "FINAL CONVERSATION:\n%s",
+        conversation
+    )
 
     payload = {
         "company_name": business_profile.company_name,
