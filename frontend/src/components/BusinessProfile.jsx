@@ -13,8 +13,11 @@ const initialProfile = {
   company_name: "",
   business_hours: "",
   address: "",
-  voice_id: "",
+  phone_number: "",
+  voice_id: "priya",
+  greeting_message: "",
   services: "",
+  faqs: "",
 };
 
 export default function BusinessProfile() {
@@ -25,7 +28,6 @@ export default function BusinessProfile() {
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
 
-  // Load profile from API
   const loadProfile = useCallback(async () => {
     try {
       setLoading(true);
@@ -34,17 +36,24 @@ export default function BusinessProfile() {
       const data = await fetchBusinessProfile();
 
       setProfile({
-        company_name: data?.company_name ?? "",
-        business_hours: data?.business_hours ?? "",
-        address: data?.address ?? "",
-        voice_id: data?.voice_id ?? "priya",
-        services: Array.isArray(data?.services)
+        company_name: data.company_name || "",
+        business_hours: data.business_hours || "",
+        address: data.address || "",
+        phone_number: data.phone_number || "",
+        voice_id: data.voice_id || "priya",
+        greeting_message: data.greeting_message || "",
+
+        services: Array.isArray(data.services)
           ? data.services.join("\n")
-          : data?.services ?? "",
+          : "",
+
+        faqs: Array.isArray(data.faqs)
+          ? data.faqs.join("\n")
+          : "",
       });
     } catch (err) {
-      console.error("Failed to load profile:", err);
-      setError("Unable to load business profile.");
+      console.error(err);
+      setError("Unable to load Business Profile.");
     } finally {
       setLoading(false);
     }
@@ -54,18 +63,16 @@ export default function BusinessProfile() {
     loadProfile();
   }, [loadProfile]);
 
-  // Handle input changes
-  const handleChange = ({ target }) => {
-    const { name, value } = target;
+  function handleChange(e) {
+    const { name, value } = e.target;
 
     setProfile((prev) => ({
       ...prev,
       [name]: value,
     }));
-  };
+  }
 
-  // Save profile
-  const handleSubmit = async (e) => {
+  async function handleSubmit(e) {
     e.preventDefault();
 
     try {
@@ -73,33 +80,40 @@ export default function BusinessProfile() {
       setError("");
 
       await saveBusinessProfile({
-        ...profile,
+        company_name: profile.company_name,
+        business_hours: profile.business_hours,
+        address: profile.address,
+        phone_number: profile.phone_number,
+        voice_id: profile.voice_id,
+        greeting_message: profile.greeting_message,
+
         services: profile.services
           .split("\n")
-          .map((service) => service.trim())
+          .map((x) => x.trim())
+          .filter(Boolean),
+
+        faqs: profile.faqs
+          .split("\n")
+          .map((x) => x.trim())
           .filter(Boolean),
       });
 
       setSaved(true);
 
-      setTimeout(() => {
-        setSaved(false);
-      }, 3000);
+      setTimeout(() => setSaved(false), 3000);
     } catch (err) {
       console.error(err);
-      setError(err.message || "Failed to save profile.");
+      setError("Failed to save profile.");
     } finally {
       setSaving(false);
     }
-  };
+  }
 
   if (loading) {
     return (
       <div
         className="card"
         style={{
-          maxWidth: "800px",
-          margin: "0 auto",
           textAlign: "center",
           padding: "3rem",
         }}
@@ -113,27 +127,27 @@ export default function BusinessProfile() {
     <div
       className="card"
       style={{
-        maxWidth: "800px",
+        maxWidth: "900px",
         margin: "0 auto",
       }}
     >
       <div className="card-header">
         <h2 className="card-title">
           <Building2 size={20} color="#6366f1" />
-          Business Profile & AI Knowledge Base
+          Business Profile
         </h2>
 
         {saved && (
           <span
-            className="badge badge-scheduled"
+            className="badge badge-success"
             style={{
               display: "flex",
               alignItems: "center",
-              gap: ".35rem",
+              gap: ".4rem",
             }}
           >
-            <CheckCircle size={14} />
-            Saved Successfully
+            <CheckCircle size={15} />
+            Saved
           </span>
         )}
       </div>
@@ -153,7 +167,9 @@ export default function BusinessProfile() {
       )}
 
       <form onSubmit={handleSubmit}>
+
         <div className="grid-2">
+
           <div className="form-group">
             <label className="form-label">
               Company Name
@@ -161,14 +177,29 @@ export default function BusinessProfile() {
 
             <input
               className="form-input"
-              type="text"
               name="company_name"
               value={profile.company_name}
               onChange={handleChange}
-              placeholder="Enter company name"
               required
             />
           </div>
+
+          <div className="form-group">
+            <label className="form-label">
+              Phone Number
+            </label>
+
+            <input
+              className="form-input"
+              name="phone_number"
+              value={profile.phone_number}
+              onChange={handleChange}
+            />
+          </div>
+
+        </div>
+
+        <div className="grid-2">
 
           <div className="form-group">
             <label className="form-label">
@@ -177,36 +208,15 @@ export default function BusinessProfile() {
 
             <input
               className="form-input"
-              type="text"
               name="business_hours"
               value={profile.business_hours}
               onChange={handleChange}
-              placeholder="Mon-Fri 9:00 AM - 5:00 PM"
-              required
-            />
-          </div>
-        </div>
-
-        <div className="grid-2">
-          <div className="form-group">
-            <label className="form-label">
-              Office Address
-            </label>
-
-            <input
-              className="form-input"
-              type="text"
-              name="address"
-              value={profile.address}
-              onChange={handleChange}
-              placeholder="Enter business address"
-              required
             />
           </div>
 
           <div className="form-group">
             <label className="form-label">
-              AI Voice Persona
+              Voice
             </label>
 
             <select
@@ -215,52 +225,76 @@ export default function BusinessProfile() {
               value={profile.voice_id}
               onChange={handleChange}
             >
-              <option value="">Select Voice</option>
-
-              <option value="priya">
-                Priya (Indian English)
-              </option>
-
-              <option value="sarah">
-                Sarah (American English)
-              </option>
-
-              <option value="maitri">
-                Maitri (Marathi)
-              </option>
-
-              <option value="hetal">
-                Hetal (Gujarati)
-              </option>
-
-              <option value="noor">
-                Noor (Punjabi)
-              </option>
+              <option value="priya">Priya</option>
+              <option value="sarah">Sarah</option>
+              <option value="maitri">Maitri</option>
+              <option value="hetal">Hetal</option>
+              <option value="noor">Noor</option>
             </select>
+
           </div>
+
         </div>
 
         <div className="form-group">
           <label className="form-label">
-            Services Offered (One service per line)
+            Address
           </label>
 
           <textarea
             className="form-textarea"
-            rows={6}
+            rows={2}
+            name="address"
+            value={profile.address}
+            onChange={handleChange}
+          />
+        </div>
+
+        <div className="form-group">
+          <label className="form-label">
+            Greeting Message
+          </label>
+
+          <textarea
+            className="form-textarea"
+            rows={3}
+            name="greeting_message"
+            value={profile.greeting_message}
+            onChange={handleChange}
+          />
+        </div>
+
+        <div className="form-group">
+          <label className="form-label">
+            Services (One per line)
+          </label>
+
+          <textarea
+            className="form-textarea"
+            rows={5}
             name="services"
             value={profile.services}
             onChange={handleChange}
-            placeholder={`General Consultation
-Appointment Booking
-Customer Support
-Billing Questions`}
+          />
+        </div>
+
+        <div className="form-group">
+          <label className="form-label">
+            FAQs (One per line)
+          </label>
+
+          <textarea
+            className="form-textarea"
+            rows={5}
+            name="faqs"
+            value={profile.faqs}
+            onChange={handleChange}
           />
         </div>
 
         <button
-          type="submit"
           className="btn"
+          type="submit"
           disabled={saving}
           style={{
             width: "100%",
@@ -269,10 +303,9 @@ Billing Questions`}
         >
           <Save size={18} />
 
-          {saving
-            ? "Saving..."
-            : "Save Business Profile"}
+          {saving ? "Saving..." : "Save Business Profile"}
         </button>
+
       </form>
     </div>
   );

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Calendar,
   RefreshCw,
@@ -7,101 +7,65 @@ import {
   User,
   Check,
 } from "lucide-react";
+
 import { fetchAppointments } from "../api/client";
 
 export default function Appointments() {
   const [appointments, setAppointments] = useState([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
 
-  const fallbackAppointments = [
-    {
-      id: 1,
-      customer_name: "Sarah Connor",
-      customer_phone: "+15559876543",
-      service_type: "General Consultation",
-      appointment_time: new Date(
-        Date.now() + 86400000
-      ).toISOString(),
-      status: "confirmed",
-    },
-    {
-      id: 2,
-      customer_name: "David Miller",
-      customer_phone: "+15554321098",
-      service_type: "Product Inquiry",
-      appointment_time: new Date(
-        Date.now() + 172800000
-      ).toISOString(),
-      status: "scheduled",
-    },
-  ];
-
-  const formatDate = (date) =>
-    new Date(date).toLocaleString([], {
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-
-  const getBadgeClass = (status = "") => {
-    switch (status.toLowerCase()) {
-      case "confirmed":
-        return "badge-success";
-      case "completed":
-        return "badge-success";
-      case "cancelled":
-        return "badge-danger";
-      case "pending":
-        return "badge-warning";
-      default:
-        return "badge-scheduled";
-    }
-  };
-
-  const loadAppointments = useCallback(async () => {
+  const loadAppointments = async () => {
     setLoading(true);
 
     try {
       const response = await fetchAppointments();
 
-      if (
-        response &&
-        Array.isArray(response.appointments)
-      ) {
-        setAppointments(response.appointments);
-      } else {
-        setAppointments([]);
-      }
-    } catch (error) {
-      console.error("Failed to load appointments:", error);
-      setAppointments(fallbackAppointments);
+      setAppointments(response.appointments || []);
+    } catch (err) {
+      console.error("Unable to load appointments", err);
+      setAppointments([]);
     } finally {
       setLoading(false);
     }
-  }, []);
+  };
 
   useEffect(() => {
-    let mounted = true;
+    loadAppointments();
+  }, []);
 
-    const load = async () => {
-      if (!mounted) return;
-      await loadAppointments();
-    };
+  const formatDate = (date) => {
+    if (!date) return "-";
 
-    load();
+    return new Date(date).toLocaleString([], {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  };
 
-    return () => {
-      mounted = false;
-    };
-  }, [loadAppointments]);
+  const badgeClass = (status = "") => {
+    switch (status.toLowerCase()) {
+      case "completed":
+        return "badge-success";
+
+      case "cancelled":
+        return "badge-danger";
+
+      case "scheduled":
+        return "badge-primary";
+
+      default:
+        return "badge-warning";
+    }
+  };
 
   return (
     <div className="card">
       <div className="card-header">
         <h2 className="card-title">
-          <Calendar size={20} color="#6366f1" />
+          <Calendar size={20} />
           Scheduled Appointments
         </h2>
 
@@ -109,10 +73,9 @@ export default function Appointments() {
           className="btn btn-secondary"
           onClick={loadAppointments}
           disabled={loading}
-          style={{ padding: "0.45rem 0.9rem" }}
         >
           <RefreshCw
-            size={15}
+            size={16}
             className={loading ? "spin" : ""}
           />
           {loading ? "Loading..." : "Refresh"}
@@ -126,7 +89,7 @@ export default function Appointments() {
               <th>Customer</th>
               <th>Phone</th>
               <th>Service</th>
-              <th>Date & Time</th>
+              <th>Appointment Time</th>
               <th>Status</th>
             </tr>
           </thead>
@@ -135,7 +98,7 @@ export default function Appointments() {
             {loading ? (
               <tr>
                 <td
-                  colSpan="5"
+                  colSpan={5}
                   style={{
                     textAlign: "center",
                     padding: "2rem",
@@ -147,37 +110,27 @@ export default function Appointments() {
             ) : appointments.length === 0 ? (
               <tr>
                 <td
-                  colSpan="5"
+                  colSpan={5}
                   style={{
                     textAlign: "center",
-                    color: "var(--text-muted)",
                     padding: "2rem",
                   }}
                 >
-                  No scheduled appointments found.
+                  No appointments found.
                 </td>
               </tr>
             ) : (
               appointments.map((appointment) => (
-                <tr
-                  key={
-                    appointment.id ??
-                    appointment.customer_phone
-                  }
-                >
+                <tr key={appointment.id}>
                   <td>
                     <div
                       style={{
                         display: "flex",
                         alignItems: "center",
-                        gap: ".5rem",
-                        fontWeight: 600,
+                        gap: "8px",
                       }}
                     >
-                      <User
-                        size={15}
-                        color="#94a3b8"
-                      />
+                      <User size={16} />
                       {appointment.customer_name}
                     </div>
                   </td>
@@ -187,11 +140,10 @@ export default function Appointments() {
                       style={{
                         display: "flex",
                         alignItems: "center",
-                        gap: ".4rem",
-                        color: "var(--text-muted)",
+                        gap: "8px",
                       }}
                     >
-                      <Phone size={14} />
+                      <Phone size={16} />
                       {appointment.customer_phone}
                     </div>
                   </td>
@@ -203,13 +155,10 @@ export default function Appointments() {
                       style={{
                         display: "flex",
                         alignItems: "center",
-                        gap: ".4rem",
+                        gap: "8px",
                       }}
                     >
-                      <Clock
-                        size={14}
-                        color="#6366f1"
-                      />
+                      <Clock size={16} />
                       {formatDate(
                         appointment.appointment_time
                       )}
@@ -218,13 +167,12 @@ export default function Appointments() {
 
                   <td>
                     <span
-                      className={`badge ${getBadgeClass(
+                      className={`badge ${badgeClass(
                         appointment.status
                       )}`}
                     >
                       <Check size={12} />
-                      {appointment.status ||
-                        "Scheduled"}
+                      {appointment.status}
                     </span>
                   </td>
                 </tr>

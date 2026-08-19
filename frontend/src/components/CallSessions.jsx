@@ -2,9 +2,9 @@ import React, { useState, useEffect, useCallback } from "react";
 import {
   Activity,
   RefreshCw,
-  PhoneIncoming,
-  PhoneOutgoing,
+  Phone,
   Clock,
+  User,
 } from "lucide-react";
 import { fetchCallSessions } from "../api/client";
 
@@ -14,9 +14,9 @@ export default function CallSessions() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
 
-  const loadSessions = useCallback(async (isRefresh = false) => {
+  const loadSessions = useCallback(async (refresh = false) => {
     try {
-      if (isRefresh) {
+      if (refresh) {
         setRefreshing(true);
       } else {
         setLoading(true);
@@ -26,16 +26,10 @@ export default function CallSessions() {
 
       const response = await fetchCallSessions();
 
-      if (response?.sessions && Array.isArray(response.sessions)) {
-        setSessions(response.sessions);
-      } else if (Array.isArray(response)) {
-        setSessions(response);
-      } else {
-        setSessions([]);
-      }
+      setSessions(response.sessions || []);
     } catch (err) {
-      console.error("Failed to load call sessions:", err);
-      setError(err.message || "Unable to load call sessions.");
+      console.error(err);
+      setError("Unable to load call sessions.");
       setSessions([]);
     } finally {
       setLoading(false);
@@ -46,25 +40,6 @@ export default function CallSessions() {
   useEffect(() => {
     loadSessions();
   }, [loadSessions]);
-
-  const getStatusBadge = (status = "") => {
-    switch (status.toLowerCase()) {
-      case "completed":
-        return "badge-success";
-
-      case "in-progress":
-      case "ongoing":
-        return "badge-warning";
-
-      case "failed":
-      case "busy":
-      case "no-answer":
-        return "badge-danger";
-
-      default:
-        return "badge-scheduled";
-    }
-  };
 
   const formatDate = (date) => {
     if (!date) return "-";
@@ -78,6 +53,25 @@ export default function CallSessions() {
     });
   };
 
+  const getOutcomeBadge = (outcome = "") => {
+    switch (outcome.toLowerCase()) {
+      case "completed":
+        return "badge-success";
+
+      case "failed":
+      case "busy":
+      case "no-answer":
+        return "badge-danger";
+
+      case "in-progress":
+      case "ongoing":
+        return "badge-warning";
+
+      default:
+        return "badge-scheduled";
+    }
+  };
+
   if (loading) {
     return (
       <div
@@ -87,31 +81,34 @@ export default function CallSessions() {
           padding: "3rem",
         }}
       >
-        Loading call sessions...
+        Loading Call Sessions...
       </div>
     );
   }
 
   return (
     <div className="card">
+
       <div className="card-header">
+
         <h2 className="card-title">
           <Activity size={20} color="#6366f1" />
-          Call Sessions History
+          Call Sessions
         </h2>
 
         <button
           className="btn btn-secondary"
           onClick={() => loadSessions(true)}
           disabled={refreshing}
-          style={{ padding: "0.45rem 0.9rem" }}
         >
           <RefreshCw
             size={14}
             className={refreshing ? "spin" : ""}
           />
+
           {refreshing ? "Refreshing..." : "Refresh"}
         </button>
+
       </div>
 
       {error && (
@@ -129,27 +126,31 @@ export default function CallSessions() {
       )}
 
       <div className="table-responsive">
+
         <table className="data-table">
+
           <thead>
             <tr>
               <th>Call SID</th>
-              <th>Direction</th>
-              <th>From</th>
-              <th>To</th>
-              <th>Date & Time</th>
-              <th>Status</th>
+              <th>Caller</th>
+              <th>Phone</th>
+              <th>Channel</th>
+              <th>Type</th>
+              <th>Created</th>
+              <th>Ended</th>
+              <th>Outcome</th>
             </tr>
           </thead>
 
           <tbody>
+
             {sessions.length === 0 ? (
               <tr>
                 <td
-                  colSpan="6"
+                  colSpan="8"
                   style={{
                     textAlign: "center",
                     padding: "2rem",
-                    color: "var(--text-muted)",
                   }}
                 >
                   No call sessions found.
@@ -157,13 +158,12 @@ export default function CallSessions() {
               </tr>
             ) : (
               sessions.map((session) => (
-                <tr
-                  key={session.id || session.call_sid}
-                >
+                <tr key={session.id}>
+
                   <td
                     style={{
                       fontFamily: "monospace",
-                      fontSize: ".85rem",
+                      fontSize: ".82rem",
                     }}
                   >
                     {session.call_sid || "-"}
@@ -175,39 +175,42 @@ export default function CallSessions() {
                         display: "flex",
                         alignItems: "center",
                         gap: ".4rem",
-                        textTransform: "capitalize",
                       }}
                     >
-                      {session.direction ===
-                      "outbound" ? (
-                        <PhoneOutgoing
-                          size={15}
-                          color="#6366f1"
-                        />
-                      ) : (
-                        <PhoneIncoming
-                          size={15}
-                          color="#10b981"
-                        />
-                      )}
-
-                      {session.direction || "Inbound"}
+                      <User size={14} />
+                      {session.caller_name || "-"}
                     </div>
                   </td>
-
-                  <td>
-                    {session.from_number || "-"}
-                  </td>
-
-                  <td>{session.to_number || "-"}</td>
 
                   <td>
                     <div
                       style={{
                         display: "flex",
                         alignItems: "center",
-                        gap: ".35rem",
-                        color: "var(--text-muted)",
+                        gap: ".4rem",
+                      }}
+                    >
+                      <Phone size={14} />
+                      {session.caller_phone || "-"}
+                    </div>
+                  </td>
+
+                  <td>{session.call_channel}</td>
+
+                  <td
+                    style={{
+                      textTransform: "capitalize",
+                    }}
+                  >
+                    {session.call_type}
+                  </td>
+
+                  <td>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: ".3rem",
                       }}
                     >
                       <Clock size={13} />
@@ -216,20 +219,29 @@ export default function CallSessions() {
                   </td>
 
                   <td>
+                    {formatDate(session.ended_at)}
+                  </td>
+
+                  <td>
                     <span
-                      className={`badge ${getStatusBadge(
-                        session.status
+                      className={`badge ${getOutcomeBadge(
+                        session.call_outcome
                       )}`}
                     >
-                      {session.status || "Unknown"}
+                      {session.call_outcome || "Pending"}
                     </span>
                   </td>
+
                 </tr>
               ))
             )}
+
           </tbody>
+
         </table>
+
       </div>
+
     </div>
   );
 }

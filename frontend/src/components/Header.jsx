@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   PhoneCall,
   Building2,
@@ -8,119 +8,111 @@ import {
   Megaphone,
 } from "lucide-react";
 
-
-const NAV_TABS = [
-  {
-    id: "simulator",
-    label: "AI Receptionist",
-    icon: PhoneCall,
-  },
-  {
-    id: "profile",
-    label: "Business Profile",
-    icon: Building2,
-  },
-  {
-    id: "appointments",
-    label: "Appointments",
-    icon: Calendar,
-  },
-  {
-    id: "messages",
-    label: "Caller Messages",
-    icon: MessageSquare,
-  },
-  {
-    id: "sessions",
-    label: "Call Sessions",
-    icon: Activity,
-  },
-  {
-    id: "campaigns",
-    label: "Campaigns",
-    icon: Megaphone,
-  },
-];
-
+import { fetchBusinessProfile } from "../api/client";
 
 export default function Header({
   activeTab,
   setActiveTab,
-  companyName = "Vox AI Receptionist",
   aiStatus = "online",
 }) {
+  const [companyName, setCompanyName] = useState("AI Receptionist");
 
+  useEffect(() => {
+    loadBusinessProfile();
+  }, []);
 
-  const isOnline =
-    aiStatus?.toLowerCase() === "online";
+  async function loadBusinessProfile() {
+    try {
+      const profile = await fetchBusinessProfile();
 
+      setCompanyName(
+        profile.company_name || "AI Receptionist"
+      );
+    } catch (error) {
+      console.error(error);
+    }
+  }
+
+  const navTabs = useMemo(
+    () => [
+      {
+        id: "simulator",
+        label: "AI Receptionist",
+        icon: PhoneCall,
+      },
+      {
+        id: "profile",
+        label: "Business Profile",
+        icon: Building2,
+      },
+      {
+        id: "appointments",
+        label: "Appointments",
+        icon: Calendar,
+      },
+      {
+        id: "messages",
+        label: "Caller Messages",
+        icon: MessageSquare,
+      },
+      {
+        id: "sessions",
+        label: "Call Sessions",
+        icon: Activity,
+      },
+    ],
+    []
+  );
+
+  const isOnline = aiStatus.toLowerCase() === "online";
 
   return (
     <header className="app-header">
-
       <div className="header-container">
-
-
         {/* Brand */}
         <div className="brand">
-
           <div className="brand-icon">
             <PhoneCall size={20} />
           </div>
 
+          <div className="brand-details">
+            <h2 className="brand-title">
+              {companyName}
+            </h2>
 
-          <span className="brand-text">
-            {companyName}
-          </span>
-
+            <small className="brand-subtitle">
+              AI Receptionist Dashboard
+            </small>
+          </div>
         </div>
-
-
 
         {/* Navigation */}
         <nav className="nav-tabs">
-
-          {NAV_TABS.map((tab) => {
-
+          {navTabs.map((tab) => {
             const Icon = tab.icon;
 
-            const active =
-              activeTab === tab.id;
-
-
             return (
-
               <button
                 key={tab.id}
+                type="button"
+                aria-label={tab.label}
                 className={`nav-tab ${
-                  active
-                    ? "active"
-                    : ""
+                  activeTab === tab.id ? "active" : ""
                 }`}
                 onClick={() =>
                   setActiveTab(tab.id)
                 }
               >
+                <Icon size={17} />
 
-                <Icon size={16} />
-
-                <span>
-                  {tab.label}
-                </span>
-
+                <span>{tab.label}</span>
               </button>
-
             );
-
           })}
-
         </nav>
-
-
 
         {/* AI Status */}
         <div className="status-indicator">
-
           <span
             className={
               isOnline
@@ -129,17 +121,13 @@ export default function Header({
             }
           />
 
-          <span>
+          <span className="status-text">
             {isOnline
               ? "AI Online"
               : "AI Offline"}
           </span>
-
         </div>
-
-
       </div>
-
     </header>
   );
 }

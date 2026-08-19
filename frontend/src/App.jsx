@@ -1,38 +1,50 @@
-import React, { useState } from 'react';
-import Header from './components/Header';
-import CallSimulator from './components/CallSimulator';
-import BusinessProfile from './components/BusinessProfile';
-import Appointments from './components/Appointments';
-import CallerMessages from './components/CallerMessages';
-import CallSessions from './components/CallSessions';
-import Campaigns from './components/Campaigns';
+import React, { useMemo, useState } from "react";
+
+import Header from "./components/Header";
+import CallSimulator from "./components/CallSimulator";
+import BusinessProfile from "./components/BusinessProfile";
+import Appointments from "./components/Appointments";
+import CallerMessages from "./components/CallerMessages";
+import CallSessions from "./components/CallSessions";
+// import Campaigns from "./components/Campaigns";
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState('simulator');
+  const [activeTab, setActiveTab] = useState("simulator");
 
-  const renderTabContent = () => {
+  const currentPage = useMemo(() => {
     switch (activeTab) {
-      case 'simulator':
-        return <CallSimulator />;
-      case 'profile':
+      case "profile":
         return <BusinessProfile />;
-      case 'appointments':
+
+      case "appointments":
         return <Appointments />;
-      case 'messages':
+
+      case "messages":
         return <CallerMessages />;
-      case 'sessions':
+
+      case "sessions":
         return <CallSessions />;
-      case 'campaigns':
+
+      case "campaigns":
         return <Campaigns />;
+
+      case "simulator":
       default:
         return <CallSimulator />;
     }
-  };
+  }, [activeTab]);
 
   return (
-    <>
-      <Header activeTab={activeTab} setActiveTab={setActiveTab} />
-      <main className="app-content">{renderTabContent()}</main>
-    </>
+    <div className="app">
+      <Header
+        activeTab={activeTab}
+        setActiveTab={setActiveTab}
+        aiStatus="online"
+      />
+
+      <main className="app-content">
+        {currentPage}
+      </main>
+    </div>
   );
 }
